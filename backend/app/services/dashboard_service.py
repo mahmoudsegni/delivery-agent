@@ -50,6 +50,7 @@ from app.schemas.dashboard import (
     RoadmapItem,
     RoadmapResponse,
     SprintDashboard,
+    StageWait,
     StaleTask,
     StatusCount,
     TeamLoadRow,
@@ -161,6 +162,40 @@ def _percentile(values: list[float], pct: float) -> float | None:
     ordered = sorted(values)
     k = max(0, min(len(ordered) - 1, round(pct * (len(ordered) - 1))))
     return round(ordered[k], 1)
+
+
+_STAGE_ORDER = ("todo", "in_progress", "review", "blocked")
+
+
+def _stage_waits(rows: list) -> list[dict]:
+    """p50 dwell per status, replayed from the event rows flow_metrics fetches.
+
+    Dwell in a status runs from the event that enters it to the task's next
+    event. House rules: an entering ``backfill`` row is skipped (a synthetic
+    timestamp is not an observation), ``done`` is never reported (terminal —
+    any dwell there is a reopen artifact), and a task's final event has no
+    dwell, since aging WIP already covers in-flight age. Columns are indexed
+    positionally so the 6-wide replay rows and 4-wide test tuples both fit.
+    """
+    by_task: dict[str, list] = {}
+    for r in rows:
+        by_task.setdefault(r[0], []).append(r)
+    dwells: dict[str, list[float]] = {}
+    for events in by_task.values():
+        events.sort(key=lambda e: e[2])
+        for cur, nxt in zip(events, events[1:]):
+            if cur[1] == "done" or cur[3] == "backfill":
+                continue
+            dwells.setdefault(cur[1], []).append(
+                (nxt[2] - cur[2]).total_seconds() / 86400
+            )
+    ordered = [s for s in _STAGE_ORDER if s in dwells] + [
+        s for s in dwells if s not in _STAGE_ORDER
+    ]
+    return [
+        {"status": s, "p50_days": _percentile(dwells[s], 0.50), "count": len(dwells[s])}
+        for s in ordered
+    ]
 
 
 def _last_change():
@@ -922,6 +957,7 @@ class DashboardService:
             items=sorted(items, key=lambda i: i.days, reverse=True)[:40],
             cfd=cfd,
             aging_wip=aging[:20],
+            stage_waits=[StageWait(**d) for d in _stage_waits(rows)],
         )
 
     @staticmethod

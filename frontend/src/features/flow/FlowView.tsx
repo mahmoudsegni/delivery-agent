@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useFlowMetrics, useStreams } from '../../hooks/useApi';
 import {
-  BarChart, CFD_RAMP, DotPlot, Legend, StackedAreaChart, shortDate,
+  BarChart, CFD_RAMP, DotPlot, HBars, Legend, StackedAreaChart, shortDate,
 } from '../../ui/charts';
 import { Badge } from '../../ui/Badge';
 import { EmptyState } from '../../ui/EmptyState';
@@ -130,6 +130,27 @@ export function FlowView({
             </div>
 
             <div className="command-card">
+              <div className="command-card-title">Where the time goes</div>
+              <p className="card-sub">
+                Median dwell per stage, from recorded transitions. Cycle time p50 is one
+                number over the whole todo→done span — this says which column the days
+                actually sit in.
+              </p>
+              {data.stage_waits.length ? (
+                <HBars
+                  rows={data.stage_waits.map((w) => ({
+                    name: CFD_BANDS.find((b) => b.key === w.status)?.label ?? w.status,
+                    value: w.p50_days,
+                    note: `${w.count} exits`,
+                  }))}
+                  valueFmt={fmtDays}
+                />
+              ) : (
+                <EmptyState>No completed stage transitions in this window</EmptyState>
+              )}
+            </div>
+
+            <div className="command-card" style={{ marginTop: 16 }}>
               <div className="command-card-title">Throughput</div>
               <p className="card-sub">
                 Items reaching done per day. Unlike the delivery summary elsewhere, this counts

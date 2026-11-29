@@ -273,6 +273,14 @@ class AgingItem(BaseModel):
     assignee_name: str | None = None
 
 
+class StageWait(BaseModel):
+    """Median dwell in one status — where the days of cycle time go."""
+
+    status: str
+    p50_days: float
+    count: int
+
+
 class FlowMetrics(BaseModel):
     """Derived from ``task_status_events`` — the only honest source for these.
 
@@ -293,6 +301,7 @@ class FlowMetrics(BaseModel):
     items: list[CycleTimeItem]
     cfd: list[StatusCount]
     aging_wip: list[AgingItem]
+    stage_waits: list[StageWait] = []
 
 
 # ---- roadmap ----

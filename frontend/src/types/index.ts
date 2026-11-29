@@ -701,6 +701,12 @@ export interface AgingItem {
   assignee_name: string | null;
 }
 
+export interface StageWait {
+  status: string;
+  p50_days: number;
+  count: number;
+}
+
 export interface FlowMetrics {
   days: number;
   history_starts: string | null;
@@ -714,6 +720,7 @@ export interface FlowMetrics {
   items: CycleTimeItem[];
   cfd: StatusCount[];
   aging_wip: AgingItem[];
+  stage_waits: StageWait[];
 }
 
 export interface RoadmapItem {
