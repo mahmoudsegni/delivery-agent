@@ -6,7 +6,7 @@ for blockers and scope creep, and assesses release readiness — then hands ever
 decision to a human for approval before touching anything.
 
 [![CI](https://github.com/mahmoudsegni/delivery-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/mahmoudsegni/delivery-agent/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12+-blue)](backend/pyproject.toml)
 [![React](https://img.shields.io/badge/react-18%2B-61dafb)](frontend/package.json)
 
@@ -186,4 +186,4 @@ passcode (local/self-host) to use it.
 ## Contributing & license
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) — keep sample data fictional, keep the
-approval-gate invariant. MIT licensed.
+approval-gate invariant. Apache-2.0 licensed.
