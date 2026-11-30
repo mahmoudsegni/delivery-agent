@@ -7,12 +7,16 @@ MCP as the integration surface now; this is our thin version of it.
 """
 
 import json
+from datetime import datetime, timezone
+from statistics import median
 from uuid import UUID
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy import select
 
 from app.database import async_session_maker
+from app.models.proposal import Proposal
 from app.schemas.sprint import SprintResponse
 from app.schemas.task import TaskResponse
 from app.services.agent_analysis_service import AgentAnalysisService
@@ -27,8 +31,9 @@ server = MCPServer(
     instructions=(
         "Read-only access to this team's delivery data: the live snapshot "
         "the morning brief is written from, the backlog, sprints, Monte "
-        "Carlo completion forecasts, backlog-grooming hygiene, and flow "
-        "metrics (cycle time, throughput, aging WIP). Call "
+        "Carlo completion forecasts, backlog-grooming hygiene, flow "
+        "metrics (cycle time, throughput, aging WIP), and review-queue "
+        "aging (how long decisions sit, agent vs human). Call "
         "delivery_snapshot first — it usually answers 'what's going on' "
         "in one shot."
     ),
@@ -104,6 +109,57 @@ async def flow(days: int = 30) -> str:
         return json.dumps(
             (await DashboardService(db).flow_metrics(days=days)).model_dump(mode="json")
         )
+
+
+# Decision-wait aging (#49/#66). Mirror of frontend/src/lib/proposalAging.ts —
+# change one, change the other. Definitions: who = created_by_agent set →
+# "agent", else "human"; a proposal is *decided* when state ∈ DECIDED and
+# reviewed_at is set, its wait = reviewed_at − created_at in hours; median =
+# statistics.median (even count → mean of the middle pair); ratio = agent
+# median ÷ human median, only when both exist and the human median is nonzero;
+# *pending* = state == pending_review, age = now − created_at; pending_over_24h
+# counts age > 24h per who; oldest_hours = max age over ALL pending, not just
+# the >24h ones. Computed over every proposal (no REST default limit of 50).
+_DECIDED = frozenset({"approved", "rejected", "executed", "failed"})
+
+
+def proposal_aging(rows, now: datetime | None = None) -> dict:
+    """Pure stats over (created_by_agent, state, created_at, reviewed_at) rows."""
+    now = now or datetime.now(timezone.utc)
+    waits: dict[str, list[float]] = {"agent": [], "human": []}
+    over_24h = {"agent": 0, "human": 0}
+    oldest: float | None = None
+    for created_by_agent, state, created_at, reviewed_at in rows:
+        who = "agent" if created_by_agent else "human"
+        if state in _DECIDED and reviewed_at:
+            waits[who].append((reviewed_at - created_at).total_seconds() / 3600)
+        if state == "pending_review":
+            if created_at.tzinfo is None:  # naive driver; same tolerance as _days_since
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            age = (now - created_at).total_seconds() / 3600
+            if age > 24:
+                over_24h[who] += 1
+            oldest = age if oldest is None else max(oldest, age)
+    med = {who: median(xs) if xs else None for who, xs in waits.items()}
+    return {
+        "agent": {"decided": len(waits["agent"]), "median_wait_hours": med["agent"]},
+        "human": {"decided": len(waits["human"]), "median_wait_hours": med["human"]},
+        "ratio": med["agent"] / med["human"] if med["agent"] is not None and med["human"] else None,
+        "pending_over_24h": {**over_24h, "oldest_hours": oldest},
+    }
+
+
+@server.tool()
+async def review_aging() -> str:
+    """Decision-wait aging: how long proposals sit before someone decides, split
+    agent-authored vs human-authored — decided counts, median wait hours,
+    agent÷human ratio, pending >24h and oldest pending. Answers 'is my work
+    aging in the human queue?'."""
+    async with async_session_maker() as db:
+        rows = await db.execute(
+            select(Proposal.created_by_agent, Proposal.state, Proposal.created_at, Proposal.reviewed_at)
+        )
+        return json.dumps(proposal_aging(rows))
 
 
 # ponytail: DNS-rebinding protection off — same posture as the REST API

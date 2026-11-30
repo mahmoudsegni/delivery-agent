@@ -1,5 +1,5 @@
 """MCP endpoint contract (#16): the mounted Streamable HTTP app answers a
-real JSON-RPC handshake and exposes the six read-only tools.
+real JSON-RPC handshake and exposes the seven read-only tools.
 
 No DB, no network (test_forecast philosophy): we drive the full FastAPI app
 in-process — through the /mcp mount and its lifespan — and only exercise
@@ -66,4 +66,5 @@ def test_mcp_mount_handshake_and_tool_registry():
         "sprints",
         "grooming",
         "flow",
+        "review_aging",
     }
