@@ -17,7 +17,7 @@ import { RoadmapView } from './features/roadmap/RoadmapView';
 import { FlowView } from './features/flow/FlowView';
 import { BriefsPage } from './features/briefs/BriefsPage';
 import { AskPage } from './features/ask/AskPage';
-import { AgentActivityProvider } from './notifications/AgentActivityContext';
+import { AgentActivityProvider } from './notifications/AgentActivityProvider';
 import { StandupForm } from './features/standup/StandupForm';
 import { CommandPalette } from './ui/CommandPalette';
 import { useSprints, useSnapshotSprint } from './hooks/useApi';

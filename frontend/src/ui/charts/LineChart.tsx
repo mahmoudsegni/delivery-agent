@@ -1,7 +1,6 @@
 import { useId, useMemo, type MouseEvent } from 'react';
-import {
-  ChartBox, ChartEmpty, ChartTooltip, Grid, useTooltip, type XLabel,
-} from './ChartFrame';
+import { ChartBox, ChartEmpty, ChartTooltip, Grid, type XLabel } from './ChartFrame';
+import { useTooltip } from './hooks';
 import {
   compact, linearScale, niceTicks, PAD, pathFromPoints, runsOf, shortDate, type Pt,
 } from './scale';

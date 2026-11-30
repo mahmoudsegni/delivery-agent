@@ -1,5 +1,6 @@
 import { type MouseEvent } from 'react';
-import { ChartBox, ChartTooltip, useTooltip } from './ChartFrame';
+import { ChartBox, ChartTooltip } from './ChartFrame';
+import { useTooltip } from './hooks';
 import { barPath, compact, linearScale } from './scale';
 
 export interface HBarRow {

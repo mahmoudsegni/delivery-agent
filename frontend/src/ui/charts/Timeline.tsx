@@ -1,7 +1,7 @@
 import { type MouseEvent } from 'react';
-import { ChartBox, ChartTooltip, useTooltip } from './ChartFrame';
-import { BAND_FILL } from './HeatStrip';
-import { barPath, linearScale, shortDate } from './scale';
+import { ChartBox, ChartTooltip } from './ChartFrame';
+import { useTooltip } from './hooks';
+import { BAND_FILL, barPath, linearScale, shortDate } from './scale';
 
 export interface TimelineItem {
   name: string;

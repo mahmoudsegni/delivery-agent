@@ -1,40 +1,10 @@
 import {
-  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
-  type ReactNode,
+  useCallback, useEffect, useMemo, useRef, useState, type ReactNode,
 } from 'react';
 import { useCodingRuns, useLatestBrief, useTasks } from '../hooks/useApi';
 import { isActive } from '../features/coding/runStatus';
 import type { AgentRun } from '../types';
-
-export type EventTone = 'info' | 'success' | 'error';
-
-export interface AgentEvent {
-  id: number;
-  // Run coordinates — absent for non-run events (e.g. a morning brief).
-  runId?: string;
-  taskId?: string;
-  kind: 'started' | 'pr_open' | 'merged' | 'failed' | 'brief';
-  tone: EventTone;
-  title: string;
-  detail: string;
-  at: Date;
-}
-
-export interface Toast extends AgentEvent {}
-
-interface AgentActivityValue {
-  events: AgentEvent[];
-  unreadCount: number;
-  markAllRead: () => void;
-  toasts: Toast[];
-  dismissToast: (id: number) => void;
-  activeRunCount: number;
-  openPrCount: number;
-  openPrs: () => void;
-  openBriefs: () => void;
-}
-
-const AgentActivityContext = createContext<AgentActivityValue | null>(null);
+import { AgentActivityContext, type AgentEvent, type Toast } from './AgentActivityContext';
 
 const MAX_EVENTS = 50;
 const MAX_TOASTS = 3;
@@ -158,7 +128,7 @@ export function AgentActivityProvider({
     }]);
   }, [latestBrief, emit]);
 
-  const value = useMemo<AgentActivityValue>(() => {
+  const value = useMemo(() => {
     const activeRunCount = (runs ?? []).filter((r) => isActive(r.status)).length;
     const openPrCount = (runs ?? []).filter((r) => r.status === 'pr_open').length;
     return {
@@ -177,16 +147,4 @@ export function AgentActivityProvider({
   }, [runs, events, toasts, lastSeenId, dismissToast, onOpenPrs, onOpenBriefs]);
 
   return <AgentActivityContext.Provider value={value}>{children}</AgentActivityContext.Provider>;
-}
-
-export function useAgentActivity(): AgentActivityValue {
-  const ctx = useContext(AgentActivityContext);
-  if (!ctx) throw new Error('useAgentActivity must be used inside AgentActivityProvider');
-  return ctx;
-}
-
-/** Safe variant for components that also render outside the provider
- *  (e.g. Sidebar is reused by the ADO bundle, which has no provider). */
-export function useAgentActivityOptional(): AgentActivityValue | null {
-  return useContext(AgentActivityContext);
 }

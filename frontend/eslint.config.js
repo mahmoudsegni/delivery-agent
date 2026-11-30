@@ -20,13 +20,13 @@ export default defineConfig([
       globals: globals.browser,
     },
     rules: {
-      // TODO(#48): pre-existing debt on master across these three rules when
-      // the gate landed. Warn keeps new violations visible while the backlog
+      // TODO(#48): pre-existing debt on master across these rules when the
+      // gate landed. Warn keeps new violations visible while the backlog
       // burns down; flip back to error per rule as it hits zero.
       '@typescript-eslint/no-explicit-any': 'error',
-      'react-refresh/only-export-components': 'warn',
+      'react-refresh/only-export-components': 'error',
       'react-hooks/set-state-in-effect': 'warn',
-      '@typescript-eslint/no-empty-object-type': 'warn',
+      '@typescript-eslint/no-empty-object-type': 'error',
     },
   },
 ])

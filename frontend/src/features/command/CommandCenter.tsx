@@ -11,7 +11,8 @@ import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
 import { TrendChart } from '../../ui/TrendChart';
-import { STATUS_TONE, DirectionChip } from '../portfolio/PortfolioView';
+import { STATUS_TONE } from '../../lib/streamStatus';
+import { DirectionChip } from '../portfolio/PortfolioView';
 import { AutopilotCard } from './AutopilotCard';
 import { DecisionQueue } from './DecisionQueue';
 

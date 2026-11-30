@@ -1,5 +1,6 @@
 import { type MouseEvent } from 'react';
-import { ChartBox, ChartEmpty, ChartTooltip, Grid, useTooltip } from './ChartFrame';
+import { ChartBox, ChartEmpty, ChartTooltip, Grid } from './ChartFrame';
+import { useTooltip } from './hooks';
 import { bandScale, colPath, compact, linearScale, niceTicks, PAD } from './scale';
 
 export interface BarSeries {

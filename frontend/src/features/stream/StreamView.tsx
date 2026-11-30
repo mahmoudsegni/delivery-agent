@@ -1,22 +1,15 @@
 import { useState } from 'react';
 import { TrendingUp, TrendingDown, Minus, Check, X } from 'lucide-react';
-import { Badge, type Tone } from '../../ui/Badge';
+import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { Modal } from '../../ui/Modal';
 import { EmptyState } from '../../ui/EmptyState';
 import { Sparkline } from '../../ui/Sparkline';
 import { useStream, useApproveProposal, useRejectProposal } from '../../hooks/useApi';
+import { STATUS_TONE } from '../../lib/streamStatus';
 import type {
-  StreamStatus, StreamDirection, SprintConfidence, ConfidenceFactors, StreamProposal,
+  StreamDirection, SprintConfidence, ConfidenceFactors, StreamProposal,
 } from '../../types';
-
-const STATUS_TONE: Record<StreamStatus, Tone> = {
-  'On track': 'success',
-  Ahead: 'blue',
-  'At risk': 'orange',
-  Behind: 'danger',
-  'No data': 'neutral',
-};
 
 const DIRECTION = {
   improving: { Icon: TrendingUp, color: 'var(--success)' },

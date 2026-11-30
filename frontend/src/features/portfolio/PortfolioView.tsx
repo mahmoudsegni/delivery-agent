@@ -2,23 +2,15 @@ import { useState } from 'react';
 import {
   TrendingUp, TrendingDown, Minus, Check, X, Pencil, ChevronRight, ArrowUpCircle,
 } from 'lucide-react';
-import { Badge, type Tone } from '../../ui/Badge';
+import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { Modal } from '../../ui/Modal';
 import { EmptyState } from '../../ui/EmptyState';
 import {
   usePortfolio, useApproveProposal, useRejectProposal, useInvestmentProfile, useInvestmentTrend,
 } from '../../hooks/useApi';
-import type { StreamStatus, StreamDirection, EscalationItem } from '../../types';
-
-// Exported for reuse by the Command Center stream tiles.
-export const STATUS_TONE: Record<StreamStatus, Tone> = {
-  'On track': 'success',
-  Ahead: 'blue',
-  'At risk': 'orange',
-  Behind: 'danger',
-  'No data': 'neutral',
-};
+import { STATUS_TONE } from '../../lib/streamStatus';
+import type { StreamDirection, EscalationItem } from '../../types';
 
 const DIRECTION = {
   improving: { Icon: TrendingUp, color: 'var(--success)' },

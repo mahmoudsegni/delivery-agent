@@ -1,15 +1,7 @@
 import { type MouseEvent } from 'react';
-import { ChartBox, ChartTooltip, useTooltip } from './ChartFrame';
-import { shortDate } from './scale';
-
-/** Status band → fill. The only place bands become colour. */
-export const BAND_FILL: Record<string, string> = {
-  Ahead: 'var(--chart-good)',
-  'On track': 'var(--chart-good)',
-  'At risk': 'var(--chart-warn)',
-  Behind: 'var(--chart-bad)',
-  'No data': 'var(--chart-nodata)',
-};
+import { ChartBox, ChartTooltip } from './ChartFrame';
+import { useTooltip } from './hooks';
+import { BAND_FILL, shortDate } from './scale';
 
 export interface HeatRow {
   name: string;

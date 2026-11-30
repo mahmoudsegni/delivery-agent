@@ -2,7 +2,7 @@ import { useRoadmap, useStreams } from '../../hooks/useApi';
 import { Legend, Timeline, shortDate } from '../../ui/charts';
 import { Badge } from '../../ui/Badge';
 import { EmptyState } from '../../ui/EmptyState';
-import { STATUS_TONE } from '../portfolio/PortfolioView';
+import { STATUS_TONE } from '../../lib/streamStatus';
 import type { StreamStatus } from '../../types';
 
 interface Props {

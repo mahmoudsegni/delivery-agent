@@ -131,3 +131,12 @@ export const money = (n: number | null | undefined): string =>
 
 /** Shared chart padding — leaves room for tick labels left and dates below. */
 export const PAD = { t: 12, r: 14, b: 26, l: 40 } as const;
+
+/** Status band → fill. The only place bands become colour. */
+export const BAND_FILL: Record<string, string> = {
+  Ahead: 'var(--chart-good)',
+  'On track': 'var(--chart-good)',
+  'At risk': 'var(--chart-warn)',
+  Behind: 'var(--chart-bad)',
+  'No data': 'var(--chart-nodata)',
+};
