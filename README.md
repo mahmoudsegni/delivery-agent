@@ -34,6 +34,10 @@ Telegram.
   distinction matters) (`features/portfolio`, `backend/app/services/confidence_service.py`)
 - **Code review proposals** — PR triage summaries drafted for the reviewer,
   never auto-merged (`features/prs`)
+- **Review-aging split** — median decision wait for agent vs human proposals,
+  with a >24h pending warning in the Decision Queue (the 2026 industry
+  benchmark story: agent work stalls in human review — measured on our own
+  queue) (`features/command`)
 - **Conversational Q&A** — "what slipped this sprint?", "who's blocked?" over
   the live workspace (`features/ask`)
 
@@ -162,10 +166,11 @@ about the sprint instead of opening the dashboard:
 claude mcp add --transport http delivery-agent http://localhost:8000/mcp
 ```
 
-Four tools, all thin reads over the same services the REST API uses:
+Six tools, all thin reads over the same services the REST API uses:
 `delivery_snapshot` (stream health, confidence trend, active sprint, latest
-standup, pending proposals — one call), `backlog`, `sprints`, and `forecast`
-(Monte Carlo completion odds). No writes, no LLM key needed. On deployments
+standup, pending proposals — one call), `backlog`, `sprints`, `forecast`
+(Monte Carlo completion odds), `grooming` (backlog-hygiene counts), and
+`flow` (cycle time, throughput, stage waits). No writes, no LLM key needed. On deployments
 with `PASSCODE` set, MCP is gated off until token auth lands — run without a
 passcode (local/self-host) to use it.
 
