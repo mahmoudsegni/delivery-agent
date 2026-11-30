@@ -60,6 +60,13 @@ if settings.llm_daily_token_budget > 0:
         "task": "app.tasks.llm_tasks.check_llm_budget_task",
         "schedule": 1800.0,  # 30-min checks: a crossing lands within ~30 min
     }
+# Sprint-at-risk watchdog: DM when the active sprint's forecast turns risky
+# (issue #63).
+if settings.sprint_risk_threshold > 0:
+    _beat_schedule["sprint-risk-check"] = {
+        "task": "app.tasks.sprint_tasks.check_sprint_risk_task",
+        "schedule": 1800.0,  # 30-min checks: a drop lands within ~30 min
+    }
 # Periodic pull from the external task provider — only when explicitly enabled
 # (the mock provider would otherwise flood the DB with new tasks each run).
 if settings.task_sync_enabled:
@@ -88,6 +95,7 @@ celery_app = Celery(
         "app.tasks.brief_tasks",
         "app.tasks.autopilot_tasks",
         "app.tasks.llm_tasks",
+        "app.tasks.sprint_tasks",
     ],
 )
 

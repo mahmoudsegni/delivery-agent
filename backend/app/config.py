@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     # Daily token budget for the Command Center usage strip (issue #60).
     # Tokens; 0 = off (the default). When set, the strip turns amber at 80%.
     llm_daily_token_budget: int = 0
+    # Sprint-at-risk watchdog: DM when the active sprint's forecast on-time
+    # probability drops below this percent (issue #63). 0 = off.
+    sprint_risk_threshold: int = 50
 
     # Demo mode: replay pre-recorded agent responses (proposals, standup
     # digests, briefs, ask answers) instead of calling any LLM, so the full
