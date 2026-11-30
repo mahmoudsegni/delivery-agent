@@ -7,6 +7,7 @@ import {
   useApproveProposal, useDecisions, useMergeCodingRun, useProposals, useRejectProposal,
 } from '../../hooks/useApi';
 import { proposalAging } from '../../lib/proposalAging';
+import { errMsg } from '../../lib/helpers';
 import type { DecisionItem } from '../../types';
 import { Badge, type Tone } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -125,7 +126,7 @@ export function DecisionQueue() {
 
   const act = (p: Promise<unknown>) => {
     setError(null);
-    p.catch((e: any) => setError(e.message || 'Action failed'));
+    p.catch((e) => setError(errMsg(e, 'Action failed')));
   };
 
   const closeDecline = () => { setDeclining(null); setReason(''); };

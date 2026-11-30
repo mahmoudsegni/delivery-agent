@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bot, SkipForward } from 'lucide-react';
 import { useAutopilot, useUpdateAutopilot } from '../../hooks/useApi';
+import { errMsg } from '../../lib/helpers';
 import type { AutopilotMode, AutopilotUpdate } from '../../types';
 import { EmptyState } from '../../ui/EmptyState';
 
@@ -44,7 +45,7 @@ export function AutopilotCard() {
 
   const save = (body: AutopilotUpdate) => {
     setError(null);
-    update.mutateAsync(body).catch((e: any) => setError(e.message || 'Failed to update autopilot'));
+    update.mutateAsync(body).catch((e) => setError(errMsg(e, 'Failed to update autopilot')));
   };
 
   const commitLimit = () => {

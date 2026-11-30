@@ -1,6 +1,6 @@
 // Thin fetch wrappers over the backend API (proxied at /api/v1 by Vite).
 import type {
-  AgentRun, AskMessage, AskResponse, AutopilotState, AutopilotUpdate, Brief, CodingStats,
+  AgentRun, AnalysisReport, AskMessage, AskResponse, AutopilotState, AutopilotUpdate, Brief, CodingStats,
   DecisionItem, Feature, FeatureCreate, PortfolioResponse, Proposal, RepoCreateResponse,
   RunEventsResponse, Sprint, SprintCreate, SyncResponse, StreamDetail, StreamListItem, Task, TaskCreate, TaskUpdate, TeamMember,
   MemberAbsence,
@@ -55,14 +55,13 @@ export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
     // FastAPI validation errors arrive as detail: [{msg, loc, ...}] — surface
     // the messages, not "[object Object]".
-    const detail = (body as any).detail;
+    const { detail } = (await res.json().catch(() => ({}))) as { detail?: string | { msg?: string }[] };
     const text = typeof detail === 'string'
       ? detail
       : Array.isArray(detail)
-        ? detail.map((d: any) => d?.msg || JSON.stringify(d)).join('; ')
+        ? detail.map((d) => d?.msg || JSON.stringify(d)).join('; ')
         : '';
     throw new Error(text || `Request failed: ${res.status}`);
   }
@@ -189,14 +188,40 @@ export async function rejectProposal(id: string, reason: string): Promise<unknow
 // ---- Agent analyses (computed server-side from the synced ADO data) ----
 export type AnalysisKind = 'sprint_planning' | 'blocker_detection' | 'release_management';
 
-export async function runAnalysis(kind: AnalysisKind): Promise<{ proposal_id: string; report: any }> {
+export async function runAnalysis(kind: AnalysisKind): Promise<{ proposal_id: string; report: AnalysisReport }> {
   return json(await apiFetch(`/api/v1/agent/analysis/${kind}`, { method: 'POST' }));
 }
 
 // ---- Standup (web form; the link is shared in-app and DM'd on Webex) ----
+export interface StandupMember {
+  member: string;
+  yesterday: string | null;
+  today: string | null;
+  blockers: string | null;
+  responded: boolean;
+}
+
+/** One blocker the AI extracted from the answers. */
+export interface StandupBlocker {
+  member: string;
+  issue: string;
+  severity?: string;
+  suggestedAction?: string;
+}
+
+/** AI summary stored on the round once analyzed. LLM output — may be sparse. */
+export interface StandupSummary {
+  members?: StandupMember[];
+  blockers?: StandupBlocker[];
+  risks?: string[];
+  recommendations?: string[];
+  summary?: string;
+}
+
 export interface StandupRound {
   id: string;
   status: string;
+  summary?: StandupSummary | null;
   entries: { member_id: string; member_name: string | null; completed: boolean }[];
 }
 
@@ -302,7 +327,7 @@ export async function getLatestBrief(): Promise<Brief | null> {
   if (res.status === 404) return null;
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error((body as any).detail || `Request failed: ${res.status}`);
+    throw new Error((body as { detail?: string }).detail || `Request failed: ${res.status}`);
   }
   const data = await res.json().catch(() => null);
   return (data as Brief | null) ?? null;

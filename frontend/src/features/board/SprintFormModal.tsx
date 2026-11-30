@@ -3,6 +3,7 @@ import { CalendarRange } from 'lucide-react';
 import { Modal } from '../../ui/Modal';
 import { Button } from '../../ui/Button';
 import { useCreateSprint, useSprints } from '../../hooks/useApi';
+import { errMsg } from '../../lib/helpers';
 
 // Sprints are always two weeks: the window spans 14 calendar days, so the end
 // date is start + 13 (inclusive). Matches the backend default in SprintCreate.
@@ -73,8 +74,8 @@ export function SprintFormModal({ onClose }: SprintFormModalProps) {
         end_date: endDate,
       });
       onClose();
-    } catch (e: any) {
-      setError(e.message || 'Failed to create sprint');
+    } catch (e) {
+      setError(errMsg(e, 'Failed to create sprint'));
     }
   };
 

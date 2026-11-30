@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, Sun } from 'lucide-react';
 import { Button } from '../../ui/Button';
 import { getStandupRound, setUserName, submitStandup, type StandupRound } from '../../lib/api';
+import { errMsg } from '../../lib/helpers';
 
 // Standalone page opened from the standup link (?standup=<round>[&member=<id>]).
 // Webex can't call back into a LAN deployment, so this form is how answers
@@ -37,8 +38,8 @@ export function StandupForm({ roundId, memberId }: { roundId: string; memberId: 
       const name = people.find((p) => p.member_id === member)?.member_name;
       if (name) setUserName(name);
       setDone(true);
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e) {
+      setError(errMsg(e, 'Could not submit your standup'));
     } finally {
       setSending(false);
     }

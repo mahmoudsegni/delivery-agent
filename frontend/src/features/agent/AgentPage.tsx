@@ -4,10 +4,29 @@ import {
   ListChecks, CheckSquare, FileText, Check, Sparkles, TrendingUp, Bug, ClipboardList,
   MessageSquare, ChevronDown, Timer, Bot, ExternalLink, Link2,
 } from 'lucide-react';
-import { getMemberInfo, type AgentStep } from '../../lib/helpers';
-import { apiFetch, runAnalysis } from '../../lib/api';
+import { getMemberInfo, errMsg, type AgentStep } from '../../lib/helpers';
+import { apiFetch, runAnalysis, type StandupBlocker, type StandupRound, type StandupSummary } from '../../lib/api';
+import type { BlockerReport, ReleaseReport, SprintPlanReport } from '../../types';
 import { ActivityFeed } from './ActivityFeed';
 import { AgentCard, type AgentAction } from './AgentCard';
+
+/** What the report panel renders. The standup report is assembled here from the
+ *  polled round; the other three are the backend analysis reports verbatim. */
+type FinalReport =
+  | {
+      type: 'standup';
+      id: string;
+      timestamp: string;
+      summary: { totalMembers: number; responded: number; blockersFound: number; itemsInProgress: number };
+      blockers: (StandupBlocker & { severity: string; suggestedAction: string })[];
+      teamUpdates: { member: string; yesterday: string | null; today: string | null; hasBlocker: boolean }[];
+      risks: string[];
+      recommendations: string[];
+      aiSummary: string;
+    }
+  | { type: 'blocker'; data: BlockerReport }
+  | { type: 'sprint'; data: SprintPlanReport }
+  | { type: 'release'; data: ReleaseReport & { statusColor: string } };
 
 const ACTIONS: AgentAction[] = [
   { type: 'sprint_planning', Icon: Target, color: 'var(--accent-2)', title: 'Sprint Planning', desc: 'Propose the next sprint from the real backlog, recent velocity and each person\'s remaining capacity.' },
@@ -43,7 +62,7 @@ function ItemLink({ label, url }: { label: string; url?: string | null }) {
 export function AgentPage() {
   const [steps, setSteps] = useState<AgentStep[]>([]);
   const [isRunning, setIsRunning] = useState(false);
-  const [finalReport, setFinalReport] = useState<any>(null);
+  const [finalReport, setFinalReport] = useState<FinalReport | null>(null);
   const [activeAction, setActiveAction] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'actions' | 'history'>('actions');
@@ -89,16 +108,20 @@ export function AgentPage() {
       if (report.aiNote) setAiError(report.aiNote);
       allSteps.push({ type: 'complete', message: `Done — data as of ${fmtDate(report.dataAsOf)}` });
       setSteps([...allSteps]);
-      if (kind === 'blocker_detection') setFinalReport({ type: 'blocker', data: report });
-      if (kind === 'sprint_planning') setFinalReport({ type: 'sprint', data: report });
+      if (kind === 'blocker_detection') setFinalReport({ type: 'blocker', data: report as BlockerReport });
+      if (kind === 'sprint_planning') setFinalReport({ type: 'sprint', data: report as SprintPlanReport });
       if (kind === 'release_management') {
-        setFinalReport({ type: 'release', data: { ...report, statusColor: RELEASE_STATUS_COLORS[report.status] || 'var(--danger)' } });
+        const release = report as ReleaseReport;
+        setFinalReport({
+          type: 'release',
+          data: { ...release, statusColor: RELEASE_STATUS_COLORS[release.status] || 'var(--danger)' },
+        });
       }
       flashSaved();
-    } catch (err: any) {
+    } catch (err) {
       done = true;
-      setAiError(err.message || 'Analysis failed');
-      allSteps.push({ type: 'analyzing', message: `Failed: ${err.message || 'unknown error'}` });
+      setAiError(errMsg(err, 'Analysis failed'));
+      allSteps.push({ type: 'analyzing', message: `Failed: ${errMsg(err, 'unknown error')}` });
       setSteps([...allSteps]);
     } finally {
       setIsRunning(false);
@@ -125,11 +148,11 @@ export function AgentPage() {
     try {
       const res = await apiFetch('/api/v1/standup/start', { method: 'POST' });
       if (!res.ok) throw new Error(`start failed: ${res.status}`);
-      const data = await res.json();
+      const data: { round_id: string; expected_count: number } = await res.json();
       roundId = data.round_id;
       expected = data.expected_count;
-    } catch (err: any) {
-      setAiError(`Could not start the standup: ${err.message}`);
+    } catch (err) {
+      setAiError(`Could not start the standup: ${errMsg(err, 'unknown error')}`);
       setIsRunning(false);
       setActiveAction(null);
       return;
@@ -141,16 +164,17 @@ export function AgentPage() {
     setSteps([...allSteps]);
 
     // Rounds auto-close after the server cutoff (30 min by default); poll a bit longer.
-    let round: any = null;
+    let round: StandupRound | null = null;
     for (let i = 0; i < 1260; i++) {
       await delay(2000);
       const r = await apiFetch(`/api/v1/standup/rounds/${roundId}`);
       if (!r.ok) continue;
-      round = await r.json();
-      const answered = (round.entries || []).filter((e: any) => e.completed).length;
-      const status = round.status === 'collecting' ? 'collecting' : round.status === 'analyzed' ? 'done' : round.status;
+      const polled: StandupRound = await r.json();
+      round = polled;
+      const answered = (polled.entries || []).filter((e) => e.completed).length;
+      const status = polled.status === 'collecting' ? 'collecting' : polled.status === 'analyzed' ? 'done' : polled.status;
       setSteps([...allSteps, { type: 'analyzing', message: `${answered}/${expected} answered (${status})` }]);
-      if (round.status === 'analyzed' || round.status === 'failed') break;
+      if (polled.status === 'analyzed' || polled.status === 'failed') break;
     }
 
     setStandupLink(null);
@@ -161,20 +185,21 @@ export function AgentPage() {
       return;
     }
 
-    const s = round.summary || {};
-    const members = s.members || [];
-    const aiBlockers = Array.isArray(s.blockers) ? s.blockers : [];
+    const s: StandupSummary = round.summary ?? {};
+    const members = s.members ?? [];
+    const aiBlockers: StandupBlocker[] = Array.isArray(s.blockers) ? s.blockers : [];
     setFinalReport({
+      type: 'standup',
       id: 'STANDUP-' + roundId.slice(0, 8),
       timestamp: new Date().toLocaleString(),
       summary: {
         totalMembers: expected,
-        responded: members.filter((m: any) => m.responded).length,
+        responded: members.filter((m) => m.responded).length,
         blockersFound: aiBlockers.length,
-        itemsInProgress: members.filter((m: any) => m.today).length,
+        itemsInProgress: members.filter((m) => m.today).length,
       },
-      blockers: aiBlockers.map((b: any) => ({ severity: 'Medium', suggestedAction: '', ...b })),
-      teamUpdates: members.filter((m: any) => m.responded).map((m: any) => ({
+      blockers: aiBlockers.map((b) => ({ severity: 'Medium', suggestedAction: '', ...b })),
+      teamUpdates: members.filter((m) => m.responded).map((m) => ({
         member: m.member, yesterday: m.yesterday, today: m.today, hasBlocker: !!m.blockers,
       })),
       risks: Array.isArray(s.risks) ? s.risks : [],
@@ -281,7 +306,7 @@ export function AgentPage() {
           <ActivityFeed steps={steps} isRunning={isRunning} />
 
           {/* Final Report - Standup */}
-          {finalReport && !finalReport.type && (
+          {finalReport?.type === 'standup' && (
             <div className="agent-report">
               <div className="report-header">
                 <div className="report-title">
@@ -306,7 +331,7 @@ export function AgentPage() {
                   <Toggle id="blockers"><AlertTriangle size={17} strokeWidth={2.5} /> Blockers Requiring Attention ({finalReport.blockers.length})</Toggle>
                   {!collapsedSections['blockers'] && (
                     <div className="report-section-content">
-                      {finalReport.blockers.map((b: any, i: number) => {
+                      {finalReport.blockers.map((b, i: number) => {
                         const memberInfo = getMemberInfo(b.member);
                         return (
                           <div key={i} className="blocker-card">
@@ -332,7 +357,7 @@ export function AgentPage() {
                 {!collapsedSections['updates'] && (
                   <div className="report-section-content">
                     <div className="team-updates">
-                      {finalReport.teamUpdates.map((update: any, i: number) => {
+                      {finalReport.teamUpdates.map((update, i: number) => {
                         const memberInfo = getMemberInfo(update.member);
                         return (
                           <div key={i} className={`team-update ${update.hasBlocker ? 'has-blocker' : ''}`}>
@@ -408,7 +433,7 @@ export function AgentPage() {
                 <Toggle id="activeBlockers"><AlertTriangle size={17} strokeWidth={2.5} /> Active Blockers ({finalReport.data.blockers.length})</Toggle>
                 {!collapsedSections['activeBlockers'] && (
                   <div className="report-section-content">
-                    {finalReport.data.blockers.map((b: any) => {
+                    {finalReport.data.blockers.map((b) => {
                       const memberInfo = getMemberInfo(b.member);
                       return (
                         <div key={b.id} className="blocker-card detailed">
@@ -489,7 +514,7 @@ export function AgentPage() {
                 {!collapsedSections['sprintItems'] && (
                   <div className="report-section-content">
                     <div className="proposed-items">
-                      {finalReport.data.proposedItems.map((item: any) => (
+                      {finalReport.data.proposedItems.map((item) => (
                         <div key={item.id} className="proposed-item" title={item.reason || ''}>
                           <span className="item-id"><ItemLink label={item.id} url={item.url} /></span>
                           <span className="item-title">
@@ -514,7 +539,7 @@ export function AgentPage() {
                   <Toggle id="capacityWarnings"><AlertTriangle size={17} strokeWidth={2.5} /> Capacity Warnings ({finalReport.data.warnings.length})</Toggle>
                   {!collapsedSections['capacityWarnings'] && (
                     <div className="report-section-content">
-                      {finalReport.data.warnings.map((w: any, i: number) => {
+                      {finalReport.data.warnings.map((w, i: number) => {
                         const memberInfo = getMemberInfo(w.member);
                         return (
                           <div key={i} className="warning-card" style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: 16 }}>
@@ -574,7 +599,7 @@ export function AgentPage() {
                 {!collapsedSections['releaseChecklist'] && (
                   <div className="report-section-content">
                     <div className="checklist">
-                      {finalReport.data.checklist.map((item: any, i: number) => (
+                      {finalReport.data.checklist.map((item, i: number) => (
                         <div key={i} className={`checklist-item ${item.status ? 'passed' : 'failed'}`}>
                           <span className="checklist-icon">{item.status ? <Check size={15} strokeWidth={3} /> : <X size={15} strokeWidth={3} />}</span>
                           <span className="checklist-text">{item.item}</span>
@@ -614,7 +639,7 @@ export function AgentPage() {
                   {!collapsedSections['releaseBlockers'] && (
                     <div className="report-section-content">
                       <ul className="risk-list">
-                        {finalReport.data.blockers.map((b: any, i: number) => (
+                        {finalReport.data.blockers.map((b, i: number) => (
                           <li key={i}>
                             {b.url ? <a href={b.url} target="_blank" rel="noreferrer">{b.issue}</a> : b.issue} — {b.impact} ({b.owner})
                           </li>

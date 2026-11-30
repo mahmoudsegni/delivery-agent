@@ -8,10 +8,23 @@ export type AgentStep = {
   type: 'sending' | 'response' | 'analyzing' | 'complete';
   member?: string;
   message?: string;
-  data?: any;
+  /** Payload of a 'response' step — the fields ActivityFeed renders. */
+  data?: {
+    yesterday?: string;
+    today?: string;
+    blockers?: string;
+    itemCount?: number;
+    inProgress?: number;
+    blocker?: string;
+  };
 };
 
-export function extractJSON(text: string): any {
+/** Message of a thrown/rejected value, or `fallback` when it is not an Error. */
+export function errMsg(e: unknown, fallback: string): string {
+  return (e instanceof Error ? e.message : '') || fallback;
+}
+
+export function extractJSON(text: string): unknown {
   if (!text) throw new Error('Empty AI response');
 
   const start = text.indexOf('{');

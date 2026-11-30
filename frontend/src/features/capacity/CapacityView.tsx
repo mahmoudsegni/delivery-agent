@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { DEFAULT_CAPACITY_HOURS, currentSprintId } from '../../lib/capacity';
 import { subAreaColor, subAreasOf } from '../../lib/subAreas';
 import { useSprints, useTasks, useTeamMembers } from '../../hooks/useApi';
@@ -55,7 +56,7 @@ export function CapacityView() {
           <>
             <div className="stats-grid">
               {areas.map((area, i) => (
-                <div key={area.id} className="stat-card reveal" style={{ ['--i' as any]: i }}>
+                <div key={area.id} className="stat-card reveal" style={{ '--i': i } as CSSProperties}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
                     <span className="sidebar-dot" style={{ background: subAreaColor(area.id), width: 12, height: 12, marginLeft: 0 }} />
                     <span style={{ fontWeight: 600 }}>{area.name}</span>

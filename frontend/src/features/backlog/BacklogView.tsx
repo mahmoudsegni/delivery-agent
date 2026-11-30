@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { Plus, X } from 'lucide-react';
 import { subAreaColor, isDefect, typeChip } from '../../lib/subAreas';
 import { useTasks, useTeamMembers, useCodingRuns, useFeatures, useGrooming } from '../../hooks/useApi';
@@ -132,7 +132,7 @@ export function BacklogView({ teamFilter, onClearTeam, sprintId }: BacklogViewPr
               <div
                 key={t.id}
                 className="backlog-row reveal"
-                style={{ ['--i' as any]: i, cursor: 'pointer' }}
+                style={{ '--i': i, cursor: 'pointer' } as CSSProperties}
                 onClick={() => setOpenTaskId(t.id)}
               >
                 <span className="backlog-id">#{t.external_id || t.id.slice(0, 8)}</span>

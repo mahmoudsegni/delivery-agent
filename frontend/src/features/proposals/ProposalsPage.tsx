@@ -5,12 +5,13 @@ import { Badge, type Tone } from '../../ui/Badge';
 import { Modal } from '../../ui/Modal';
 import { EmptyState } from '../../ui/EmptyState';
 import { apiFetch, mergeCodingRun, reviseCodingRun } from '../../lib/api';
+import { errMsg } from '../../lib/helpers';
 
 type Proposal = {
   id: string;
   type: string;
   state: string;
-  content: any;
+  content: Record<string, unknown> | null;
   reasoning: string | null;
   confidence: string | null;
   created_by_agent: string | null;
@@ -18,7 +19,30 @@ type Proposal = {
   reviewed_at: string | null;
   created_at: string;
   updated_at: string;
-  execution_result?: Record<string, any> | null;
+  execution_result?: ExecutionOutcome | null;
+};
+
+/** Content of a coding_pr proposal (written by the backend when the PR opens). */
+type CodingPrContent = {
+  run_id?: string;
+  branch?: string | null;
+  pr_url?: string | null;
+  diff_summary?: string | null;
+  diff?: string | null;
+};
+
+/** What approving actually did — proposal_executor's receipt. */
+type ExecutionOutcome = {
+  action?: 'notify_owners' | 'apply_in_ado';
+  sent?: string[];
+  skipped?: string[];
+  failed?: string[];
+  targetSprint?: string | null;
+  items?: { item: string; title: string | null; url: string | null }[];
+  note?: string;
+  error?: string;
+  approval_reason?: string;
+  rejection_reason?: string;
 };
 
 const STATE_TONE: Record<string, Tone> = {
@@ -66,8 +90,8 @@ export function ProposalsPage() {
       if (!response.ok) throw new Error('Failed to fetch proposals');
       const data = await response.json();
       setProposals(data);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(errMsg(err, 'Failed to fetch proposals'));
     } finally {
       setLoading(false);
     }
@@ -96,8 +120,8 @@ export function ProposalsPage() {
       }
       await fetchProposals(filter);
       setSelectedProposal(null);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(errMsg(err, 'Failed to approve'));
     } finally {
       setActionLoading(false);
     }
@@ -123,27 +147,32 @@ export function ProposalsPage() {
       setSelectedProposal(null);
       setShowRejectModal(false);
       setRejectReason('');
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(errMsg(err, 'Failed to reject'));
     } finally {
       setActionLoading(false);
     }
   };
 
   const isCodingPr = (p: Proposal) => p.type === 'coding_pr';
+  // The coding run behind a coding_pr proposal, when its content carries one.
+  const runIdOf = (p: Proposal) => {
+    const id = p.content?.run_id;
+    return typeof id === 'string' ? id : null;
+  };
 
   // Merge the PR represented by an approved coding_pr proposal. This is the
   // explicit, deliberate act that lands the change — separate from approval.
   const mergePr = async (p: Proposal) => {
-    const runId = (p.content as any)?.run_id;
+    const runId = runIdOf(p);
     if (!runId) { setError('No coding run linked to this proposal'); return; }
     setActionLoading(true);
     try {
       await mergeCodingRun(runId);
       await fetchProposals(filter);
       setSelectedProposal(null);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(errMsg(err, 'Failed to merge the PR'));
     } finally {
       setActionLoading(false);
     }
@@ -151,7 +180,7 @@ export function ProposalsPage() {
 
   // "Request changes" drives the bounded revise loop instead of rejecting.
   const requestChanges = async (p: Proposal) => {
-    const runId = (p.content as any)?.run_id;
+    const runId = runIdOf(p);
     if (!runId) { setError('No coding run linked to this proposal'); return; }
     if (!rejectReason.trim()) { setError('Please describe the changes to make'); return; }
     setActionLoading(true);
@@ -161,8 +190,8 @@ export function ProposalsPage() {
       setSelectedProposal(null);
       setShowRejectModal(false);
       setRejectReason('');
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(errMsg(err, 'Failed to request changes'));
     } finally {
       setActionLoading(false);
     }
@@ -259,7 +288,7 @@ export function ProposalsPage() {
                 )}
 
                 {isCodingPr(selectedProposal) && selectedProposal.content && (() => {
-                  const c: any = selectedProposal.content;
+                  const c = selectedProposal.content as CodingPrContent;
                   return (
                     <div className="proposal-detail-section">
                       <h3><GitPullRequest size={16} strokeWidth={2.5} /> Pull Request</h3>
@@ -276,10 +305,10 @@ export function ProposalsPage() {
                 })()}
 
                 {!isCodingPr(selectedProposal) && selectedProposal.content && (() => {
-                  const c: any = selectedProposal.content;
+                  const c = selectedProposal.content;
                   const agentText: string | null = typeof c?.content === 'string' ? c.content : null;
                   const mdText: string | null = typeof c?.markdown === 'string' ? c.markdown : null;
-                  const toolCalls: any[] = Array.isArray(c?.tool_calls) ? c.tool_calls : [];
+                  const toolCalls: { name?: string }[] = Array.isArray(c?.tool_calls) ? c.tool_calls : [];
                   // A proposal that hasn't been processed yet only carries the
                   // original request payload — there's no agent output to show.
                   const isUnprocessed = agentText === null && mdText === null && c?.request_payload !== undefined;
@@ -307,7 +336,7 @@ export function ProposalsPage() {
                             <Wrench size={12} strokeWidth={2.5} /> Data the agent pulled
                           </div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                            {toolCalls.map((tc: any, i: number) => (
+                            {toolCalls.map((tc, i: number) => (
                               <span key={i} className="toolcall-chip">{tc?.name || 'tool'}()</span>
                             ))}
                           </div>
@@ -399,7 +428,7 @@ export function ProposalsPage() {
 }
 
 // What approving actually did (Webex notifications sent, ADO checklist, …).
-function ExecutionResult({ result }: { result?: Record<string, any> | null }) {
+function ExecutionResult({ result }: { result?: ExecutionOutcome | null }) {
   if (!result) return null;
   const list = (label: string, items?: string[]) =>
     items && items.length > 0 ? (
@@ -424,7 +453,7 @@ function ExecutionResult({ result }: { result?: Record<string, any> | null }) {
         <div style={{ marginTop: 6 }}>
           <strong>Apply in Azure DevOps{result.targetSprint ? ` → ${result.targetSprint}` : ''}:</strong>
           <ul style={{ margin: '4px 0 0 18px' }}>
-            {(result.items || []).map((it: any, i: number) => (
+            {(result.items || []).map((it, i: number) => (
               <li key={i}>{it.url ? <a href={it.url} target="_blank" rel="noreferrer">{it.item}</a> : it.item} {it.title}</li>
             ))}
           </ul>

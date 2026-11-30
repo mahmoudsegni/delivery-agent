@@ -8,6 +8,7 @@ import {
   codingKeys, proposalKeys, useApproveProposal, useCodingRuns, useDispatchAgent,
   useMergeCodingRun, useProposals, useReviseCodingRun, useTasks,
 } from '../../hooks/useApi';
+import { errMsg } from '../../lib/helpers';
 import type { AgentRun, Proposal } from '../../types';
 import { AgentBadge } from '../../ui/AgentBadge';
 import { Badge } from '../../ui/Badge';
@@ -80,7 +81,7 @@ export function PrsPage() {
 
   const act = (p: Promise<unknown>) => {
     setError(null);
-    p.catch((e: any) => setError(e.message || 'Action failed'));
+    p.catch((e) => setError(errMsg(e, 'Action failed')));
   };
 
   const submitRevise = () => {

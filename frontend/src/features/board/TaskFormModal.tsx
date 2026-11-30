@@ -12,6 +12,7 @@ import {
   useFeatures, useCreateFeature, useStreams, useCodingRepositories, useCreateRepository,
 } from '../../hooks/useApi';
 import { dispatchCodingAgent } from '../../lib/api';
+import { errMsg } from '../../lib/helpers';
 import type { TaskStatus, TaskPriority, TaskCreate } from '../../types';
 
 // Sentinel assignee value meaning "hand this task to the coding agent".
@@ -137,11 +138,11 @@ export function TaskFormModal({ defaultStatus, onClose, onCreated, defaultKind =
       else await submitTask();
       onCreated?.();
       onClose();
-    } catch (e: any) {
+    } catch (e) {
       setError(
         kind === 'task' && createdTaskIdRef.current
-          ? `Task created, but agent dispatch failed: ${e.message}. Retrying re-dispatches without duplicating the task.`
-          : e.message || `Failed to create ${kind}`,
+          ? `Task created, but agent dispatch failed: ${errMsg(e, 'unknown error')}. Retrying re-dispatches without duplicating the task.`
+          : errMsg(e, `Failed to create ${kind}`),
       );
     } finally {
       setBusy(false);
@@ -288,8 +289,8 @@ export function TaskFormModal({ defaultStatus, onClose, onCreated, defaultKind =
                     try {
                       const repo = await createRepo.mutateAsync({ name, seed: true });
                       return repo.name;
-                    } catch (e: any) {
-                      setError(e.message || 'Failed to create repository');
+                    } catch (e) {
+                      setError(errMsg(e, 'Failed to create repository'));
                       return repository; // keep the previous selection
                     }
                   }}
@@ -362,8 +363,8 @@ export function TaskFormModal({ defaultStatus, onClose, onCreated, defaultKind =
                   try {
                     const f = await createFeature.mutateAsync({ name, stream_id: selectedSprint?.stream_id ?? null });
                     return f.id;
-                  } catch (e: any) {
-                    setError(e.message || 'Failed to create feature');
+                  } catch (e) {
+                    setError(errMsg(e, 'Failed to create feature'));
                     return featureId; // keep the previous selection
                   }
                 }}

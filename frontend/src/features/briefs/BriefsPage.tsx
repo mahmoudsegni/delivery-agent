@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { useBriefs, useGenerateBrief } from '../../hooks/useApi';
 import { apiFetch } from '../../lib/api';
+import { errMsg } from '../../lib/helpers';
 import type { Brief } from '../../types';
 import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
@@ -104,7 +105,7 @@ export function BriefsPage() {
     setError(null);
     generate.mutateAsync()
       .then((b) => setSelectedId(b.id))
-      .catch((e: any) => setError(e.message || 'Failed to generate brief'));
+      .catch((e) => setError(errMsg(e, 'Failed to generate brief')));
   };
 
   return (

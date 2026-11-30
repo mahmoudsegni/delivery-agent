@@ -198,6 +198,77 @@ export interface AgentRequestResponse {
   status: string;
 }
 
+// ---- Agent analyses (POST /agent/analysis/{kind}) — the saved report ----
+// Shapes mirror AgentAnalysisService.{detect_blockers, plan_sprint, assess_release}.
+
+export interface BlockerItem {
+  id: string;
+  /** On Hold | Tagged blocked | No owner | Stuck in progress | Waiting */
+  type: string;
+  member: string;
+  item: string;
+  title: string;
+  description: string;
+  severity: 'High' | 'Medium' | 'Low';
+  daysBlocked: number;
+  /** Most experienced teammate in the area — the natural person to help. */
+  helper: string | null;
+  url: string | null;
+  suggestedAction: string;
+}
+
+export interface BlockerReport {
+  id: string;
+  dataAsOf: string;
+  summary: { totalBlockers: number; critical: number; medium: number; low: number };
+  blockers: BlockerItem[];
+  recommendations: string[];
+  aiSummary: string;
+  /** Set when the LLM was unavailable — the facts are still live. */
+  aiNote: string | null;
+}
+
+export interface ProposedItem {
+  id: string;
+  title: string;
+  priority: string;
+  reason: string;
+  hours: number;
+  points: number | null;
+  assignee: string | null;
+  url: string | null;
+}
+
+export interface SprintPlanReport {
+  id: string;
+  dataAsOf: string;
+  targetSprint: string | null;
+  sprintGoal: string;
+  velocity: { recentSprints: number[]; average: number | null };
+  capacity: { total: number; available: number; utilization: number };
+  proposedItems: ProposedItem[];
+  /** Over-capacity people, plus carry-over from the current sprint. */
+  warnings: { type: string; member: string; current: number; capacity: number; action: string }[];
+  recommendations: string[];
+  aiNote: string | null;
+}
+
+export type ReleaseStatus = 'READY' | 'READY_WITH_CAVEATS' | 'NOT_READY';
+
+export interface ReleaseReport {
+  id: string;
+  dataAsOf: string;
+  status: ReleaseStatus;
+  summary: { completed: number; inReview: number; blockers: number; openBugs: number };
+  checklist: { item: string; status: boolean; note: string }[];
+  changelog: { features: string[]; improvements: string[]; fixes: string[] };
+  blockers: { issue: string; owner: string; impact: string; url: string | null }[];
+  recommendation: string;
+  aiNote: string | null;
+}
+
+export type AnalysisReport = BlockerReport | SprintPlanReport | ReleaseReport;
+
 export interface TaskListResponse {
   tasks: Task[];
   total: number;

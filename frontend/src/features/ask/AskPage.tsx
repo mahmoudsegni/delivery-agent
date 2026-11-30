@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, MessageCircleQuestion, Send } from 'lucide-react';
 import { useAskDeliveryManager } from '../../hooks/useApi';
+import { errMsg } from '../../lib/helpers';
 import type { AskMessage } from '../../types';
 import { Markdown } from '../../ui/Markdown';
 
@@ -35,7 +36,7 @@ export function AskPage() {
     setError(null);
     ask.mutateAsync({ question, history })
       .then((res) => setThread((t) => [...t, { role: 'assistant', content: res.answer }]))
-      .catch((e: any) => setError(e.message || 'The delivery manager could not answer.'));
+      .catch((e) => setError(errMsg(e, 'The delivery manager could not answer.')));
   };
 
   return (
