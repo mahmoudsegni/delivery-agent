@@ -222,6 +222,12 @@ def _render_flow(payload: dict) -> str:
         segs.append(f"lead p50 {payload['lead_time_p50']}d")
     segs.append(f"{sum(b['count'] for b in payload['throughput'])} done")
     lines = [f"🌀 Flow ({payload['days']}d): " + " · ".join(segs)]
+    waits = sorted(payload["stage_waits"], key=lambda w: w["p50_days"], reverse=True)[:3]
+    if waits:
+        lines.append(
+            "⏱ Where the time goes: "
+            + " · ".join(f"{w['status']} {w['p50_days']:.1f}d" for w in waits)
+        )
     for item in payload["aging_wip"][:_AGING_CAP]:
         line = f"⏳ {item['title']} · {item['days_in_status']:.0f}d in {item['status']}"
         if item["assignee_name"]:

@@ -17,7 +17,7 @@ from app.models.confidence import ConfidenceSnapshot
 from app.models.llm_call import LLMCall
 from app.models.sprint import Sprint
 from app.models.standup import StandupEntry, StandupRound
-from app.schemas.dashboard import AgingItem, FlowBucket, FlowMetrics, TeamLoadRow
+from app.schemas.dashboard import AgingItem, FlowBucket, FlowMetrics, StageWait, TeamLoadRow
 from app.services.agent_analysis_service import AgentAnalysisService
 from app.services.ask_service import AskService
 from app.services.brief_service import BriefService
@@ -960,6 +960,26 @@ async def test_flow_caps_aging_at_five(monkeypatch):
     assert reply.count("⏳") == 5
     assert "Item 5" not in reply and "Item 6" not in reply
     assert len(reply) <= 4000
+
+
+async def test_flow_stage_waits_top3_by_p50(monkeypatch):
+    metrics = _flow_metrics(
+        stage_waits=[
+            StageWait(status="review", p50_days=3.1, count=9),
+            StageWait(status="in_progress", p50_days=2.4, count=12),
+            StageWait(status="code_review", p50_days=1.1, count=5),
+            StageWait(status="blocked", p50_days=0.3, count=2),
+        ]
+    )
+    client, _ = await _run_flow(monkeypatch, metrics)
+    reply = client.sent[0][1]
+    assert "⏱ Where the time goes: review 3.1d · in_progress 2.4d · code_review 1.1d" in reply
+    assert "blocked" not in reply
+
+
+async def test_flow_stage_waits_empty_no_line(monkeypatch):
+    client, _ = await _run_flow(monkeypatch, _flow_metrics())
+    assert "Where the time goes" not in client.sent[0][1]
 
 
 async def test_help_lists_flow(monkeypatch):
