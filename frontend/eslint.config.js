@@ -20,12 +20,10 @@ export default defineConfig([
       globals: globals.browser,
     },
     rules: {
-      // TODO(#48): pre-existing debt on master across these rules when the
-      // gate landed. Warn keeps new violations visible while the backlog
-      // burns down; flip back to error per rule as it hits zero.
+      // Lint gate: all rules error, CI runs with --max-warnings=0 (#13, #48).
       '@typescript-eslint/no-explicit-any': 'error',
       'react-refresh/only-export-components': 'error',
-      'react-hooks/set-state-in-effect': 'warn',
+      'react-hooks/set-state-in-effect': 'error',
       '@typescript-eslint/no-empty-object-type': 'error',
     },
   },

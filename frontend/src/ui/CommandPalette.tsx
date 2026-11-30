@@ -29,13 +29,17 @@ export function CommandPalette({ open, onClose, actions, onSelectTask, onSelectM
     [shownActions, data],
   );
 
-  useEffect(() => setIndex(0), [q]);
+  // Reset the query and cursor whenever the palette opens (adjusted during
+  // render rather than in an effect, so no extra render pass is needed).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) { setQ(''); setIndex(0); }
+  }
   useEffect(() => {
-    if (open) {
-      setQ('');
-      setIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 0);
-    }
+    if (!open) return;
+    const t = setTimeout(() => inputRef.current?.focus(), 0);
+    return () => clearTimeout(t);
   }, [open]);
   if (!open) return null;
 
@@ -70,7 +74,7 @@ export function CommandPalette({ open, onClose, actions, onSelectTask, onSelectM
         className="form-input palette-input"
         placeholder="Search tasks, teammates, actions…"
         value={q}
-        onChange={(e) => setQ(e.target.value)}
+        onChange={(e) => { setQ(e.target.value); setIndex(0); }}
         onKeyDown={onKeyDown}
       />
       {q.trim().length < 2 ? (

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { CalendarRange } from 'lucide-react';
 import { Modal } from '../../ui/Modal';
 import { Button } from '../../ui/Button';
@@ -48,16 +48,13 @@ export function SprintFormModal({ onClose }: SprintFormModalProps) {
   const createSprint = useCreateSprint();
 
   const suggestion = suggestName(sprints.map((s) => s.name));
-  const [name, setName] = useState('');
+  // The suggestion tracks the loaded sprints until the user types their own.
+  const [typedName, setTypedName] = useState('');
   const [touched, setTouched] = useState(false);
+  const name = touched ? typedName : suggestion;
   const [goal, setGoal] = useState('');
   const [startDate, setStartDate] = useState(todayISO);
   const [error, setError] = useState<string | null>(null);
-
-  // Keep the suggested name in sync while sprints load, until the user types.
-  useEffect(() => {
-    if (!touched) setName(suggestion);
-  }, [suggestion, touched]);
 
   const endDate = startDate ? addDays(startDate, SPRINT_LENGTH_DAYS) : '';
   const busy = createSprint.isPending;
@@ -105,7 +102,7 @@ export function SprintFormModal({ onClose }: SprintFormModalProps) {
         <input
           className="form-input lead"
           value={name}
-          onChange={(e) => { setTouched(true); setName(e.target.value); }}
+          onChange={(e) => { setTouched(true); setTypedName(e.target.value); }}
           placeholder={suggestion}
           autoFocus
         />

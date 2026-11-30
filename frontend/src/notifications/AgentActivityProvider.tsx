@@ -103,6 +103,7 @@ export function AgentActivityProvider({
       const evt = classify(run, prev, taskTitle(run.task_id));
       if (evt) fired.push({ ...evt, id: ++seqRef.current, at: new Date() });
     }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- notifications are a transition between two polls, not derivable from either one alone
     emit(fired);
   }, [runs, taskTitle, emit]);
 
