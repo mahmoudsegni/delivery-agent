@@ -4,8 +4,9 @@ import {
   GitMerge, GitPullRequest, X, Zap,
 } from 'lucide-react';
 import {
-  useApproveProposal, useDecisions, useMergeCodingRun, useRejectProposal,
+  useApproveProposal, useDecisions, useMergeCodingRun, useProposals, useRejectProposal,
 } from '../../hooks/useApi';
+import { proposalAging } from '../../lib/proposalAging';
 import type { DecisionItem } from '../../types';
 import { Badge, type Tone } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -103,6 +104,14 @@ const RECOMMENDATIONS_PREVIEW = 4;
  *  workflow drives everything, nothing bypasses it. */
 export function DecisionQueue() {
   const { data: decisions = [], isPending, error: loadError } = useDecisions();
+  const { data: proposals = [] } = useProposals();
+
+  // Review-aging split (#49): do agent proposals wait longer for a human call
+  // than human ones? LinearB's benchmark says they do industry-wide — here it
+  // is on our own queue, shown only when something has sat past 24h.
+  const aging = proposalAging(proposals);
+  const overdue = aging.pendingOver24h;
+  const overdueTotal = overdue.agent + overdue.human;
 
   const approve = useApproveProposal();
   const reject = useRejectProposal();
@@ -236,6 +245,18 @@ export function DecisionQueue() {
   return (
     <>
       {error && <div className="alert alert-error" style={{ marginBottom: 14 }}>{error}</div>}
+
+      {overdueTotal > 0 && (
+        <div style={{ color: 'var(--ink-mute)', fontSize: 12, marginBottom: 14 }}>
+          ⏳ {overdue.agent} agent + {overdue.human} human proposals waiting &gt;24h — oldest{' '}
+          {Math.round(overdue.oldestHours ?? 0)}h
+          {aging.ratio != null && aging.ratio >= 1 && (
+            <> · agent decisions wait {Math.round(aging.ratio * 10) / 10}× longer
+              (median {Math.round(aging.agent.medianWaitHours ?? 0)}h vs{' '}
+              {Math.round(aging.human.medianWaitHours ?? 0)}h)</>
+          )}
+        </div>
+      )}
 
       {isPending ? (
         <EmptyState>Loading decisions…</EmptyState>
