@@ -84,8 +84,8 @@ the tracker or message the team on its own. That invariant is the product.
 git clone https://github.com/mahmoudsegni/delivery-agent.git
 cd delivery-agent
 docker compose up -d   # first boot: migrations + fictional demo team (DB empty only)
-# Web UI:      http://localhost:3002
-# API docs:    http://localhost:8002/docs   (FastAPI OpenAPI)
+# Web UI:      http://localhost:3002   (set WEB_PORT in .env to change)
+# API docs:    http://localhost:8002/docs   (FastAPI OpenAPI; API_PORT)
 ```
 
 Reset the demo data anytime: `docker compose exec backend python -m app.seed`.
@@ -94,9 +94,11 @@ No Azure DevOps instance required — the seed loads the fictional **Northwind
 Dynamics** retail team with two sprints of realistic history. Real sync is
 opt-in via `TFS_URL` / `TFS_PAT` (see [TFS-SYNC.md](TFS-SYNC.md)).
 
-LLM features need any OpenAI-compatible endpoint (`LLM_BASE_URL`,
-`LLM_API_KEY`, `LLM_MODEL`); the approval UI, board, and analytics work
-without one.
+All settings live in the repo-root `.env` (copy [`backend/.env.example`](backend/.env.example)
+and strip the `backend/` path — every name matches `backend/app/config.py`).
+LLM features need `GROQ_API_KEY` (Groq, `GROQ_MODEL` default `openai/gpt-oss-120b`),
+or set `DEMO_MODE=true` to replay recorded responses with zero keys; the
+approval UI, board, and analytics work without one.
 
 ## Stack
 
@@ -164,7 +166,7 @@ endpoint at `POST /mcp` (Streamable HTTP) — ask Claude, Cursor or any MCP clie
 about the sprint instead of opening the dashboard:
 
 ```
-claude mcp add --transport http delivery-agent http://localhost:8000/mcp
+claude mcp add --transport http delivery-agent http://localhost:8002/mcp
 ```
 
 Six tools, all thin reads over the same services the REST API uses:

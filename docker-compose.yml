@@ -78,8 +78,9 @@ services:
       POSTGRES_PASSWORD: delivery
       POSTGRES_DB: delivery_agent
     ports:
-      # Host ports chosen to avoid common local collisions.
-      - "5435:5432"
+      # Host side overridable from the repo-root .env (PG_PORT). Useful when
+      # running the backend outside compose (DATABASE_URL in backend/.env).
+      - "${PG_PORT:-5435}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -130,9 +131,9 @@ services:
       dockerfile: Dockerfile
     container_name: delivery-agent-backend
     ports:
-      # Host port chosen to avoid common local collisions. Container stays 8000
-      # (Vite proxy target).
-      - "8002:8000"
+      # Host side overridable from the repo-root .env (API_PORT); defaults
+      # avoid common local collisions. Container stays 8000 (Vite proxy target).
+      - "${API_PORT:-8002}:8000"
     environment:
       <<: *backend-env
       # Optional passcode gate for exposed deployments (issue #8)
@@ -258,9 +259,9 @@ services:
       dockerfile: Dockerfile
     container_name: delivery-agent-frontend
     ports:
-      # Host port chosen to avoid common local collisions; a distinct origin
-      # keeps the service worker / cache separate. Container stays 3000.
-      - "3002:3000"
+      # Host side overridable from the repo-root .env (WEB_PORT); a distinct
+      # origin keeps the service worker / cache separate. Container stays 3000.
+      - "${WEB_PORT:-3002}:3000"
     environment:
       # Unused by the app (it calls relative /api through the Vite proxy), so
       # the UI works from any machine on the network.
