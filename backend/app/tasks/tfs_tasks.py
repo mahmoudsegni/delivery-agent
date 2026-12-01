@@ -9,9 +9,9 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.integrations.factory import get_task_provider
+from app.integrations.notify import notify_members
 from app.integrations.standup_state import get_redis
 from app.integrations.task_provider import ExternalTaskCreate, ExternalTaskUpdate
-from app.integrations.telegram_client import TelegramClient
 from app.models.sync_state import SyncState
 from app.models.task import Task as TaskModel
 from app.models.team import TeamMember
@@ -151,7 +151,7 @@ _STALL_KEY = "sync_stall_alert"
 
 
 async def check_sync_staleness() -> dict:
-    """DM Telegram-linked members when the backlog pull is stalled (once per stall)."""
+    """DM members when the backlog pull is stalled (once per stall)."""
     if not settings.task_sync_enabled:
         return {"skipped": "sync_disabled"}
 
@@ -180,24 +180,12 @@ async def check_sync_staleness() -> dict:
             if await redis.get(_STALL_KEY) == marker:
                 return {"status": "stalled", "alerted": False}  # already alerted
 
-            members = (
-                await session.execute(
-                    select(TeamMember).where(
-                        TeamMember.telegram_chat_id.is_not(None)
-                    )
-                )
-            ).scalars()
             text = f"⚠️ Backlog sync stalled: last ok sync {age_hours:.0f}h ago"
             if state.last_error:
                 text += f"\n{state.last_error}"
-            sent = 0
-            if settings.telegram_bot_token:
-                client = TelegramClient(settings.telegram_bot_token)
-                for member in members:
-                    await client.send_message(member.telegram_chat_id, text)
-                    sent += 1
+            notified = await notify_members(session, text)
             await redis.set(_STALL_KEY, marker)
-            return {"status": "stalled", "alerted": True, "sent": sent}
+            return {"status": "stalled", "alerted": True, **notified}
         finally:
             await redis.aclose()
 

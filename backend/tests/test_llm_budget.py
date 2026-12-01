@@ -8,6 +8,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from app.config import settings
+from app.integrations import notify
 from app.models.llm_call import LLMCall
 from app.models.team import TeamMember
 from app.tasks import llm_tasks
@@ -119,7 +120,15 @@ async def _run(monkeypatch, *, ledger=None, today_tokens=0, members=(),
         async def send_message(self, chat_id, text):
             sent.append((chat_id, text))
 
-    monkeypatch.setattr(llm_tasks, "TelegramClient", FakeTelegram)
+    class FakeWebex:
+        def __init__(self, token, base_url=None):
+            pass
+
+        async def send_to_email(self, email, text):
+            sent.append((email, text))
+
+    monkeypatch.setattr(notify, "TelegramClient", FakeTelegram)
+    monkeypatch.setattr(notify, "WebexClient", FakeWebex)
     result = await llm_tasks.check_llm_budget()
     return result, sent, redis
 
@@ -133,6 +142,16 @@ async def test_over_budget_dms_each_linked_member_once(monkeypatch):
     assert "/usage" in sent[0][1]
     assert redis.data["llm_budget_alert"] == datetime.now(timezone.utc).date().isoformat()
     assert redis.ex == 48 * 3600
+
+
+async def test_over_budget_dms_webex_only_member_by_email(monkeypatch):
+    # No chat id, real email, Webex live → the alert still reaches them (issue #74).
+    monkeypatch.setattr(settings, "webex_bot_token", "x")
+    monkeypatch.setattr(settings, "webex_live", True)
+    sarah = _member("Sarah Chen", None)
+    result, sent, _ = await _run(monkeypatch, today_tokens=1_500, members=[sarah])
+    assert result["sent"] == 1 and result["skipped"] == []
+    assert sent[0][0] == "sarah@northwind.dev" and "/usage" in sent[0][1]
 
 
 async def test_marker_already_set_to_today_sends_nothing(monkeypatch):

@@ -6,11 +6,10 @@ from datetime import datetime, time, timezone
 from sqlalchemy import func, select
 
 from app.config import settings
+from app.integrations.notify import notify_members
 from app.integrations.standup_state import get_redis
 from app.integrations.telegram_bot import _format_tokens
-from app.integrations.telegram_client import TelegramClient
 from app.models.llm_call import LLMCall
-from app.models.team import TeamMember
 from app.tasks.celery_app import celery_app
 from app.tasks.db import create_task_session
 
@@ -18,7 +17,7 @@ _BUDGET_KEY = "llm_budget_alert"
 
 
 async def check_llm_budget() -> dict:
-    """DM Telegram-linked members when today's ledger total crosses the cap (once per UTC day)."""
+    """DM members when today's ledger total crosses the cap (once per UTC day)."""
     if settings.llm_daily_token_budget <= 0:
         return {"skipped": "no_budget"}
 
@@ -43,26 +42,16 @@ async def check_llm_budget() -> dict:
             if await redis.get(_BUDGET_KEY) == marker:
                 return {"status": "over", "alerted": False}  # already alerted today
 
-            members = (
-                await session.execute(
-                    select(TeamMember).where(TeamMember.telegram_chat_id.is_not(None))
-                )
-            ).scalars()
             text = (
                 f"💸 LLM daily budget blown: {_format_tokens(today_tokens)} / "
                 f"{_format_tokens(budget)} tokens"
                 f" ({round(today_tokens / budget * 100)}%) — /usage for the breakdown"
             )
-            sent = 0
-            if settings.telegram_bot_token:
-                client = TelegramClient(settings.telegram_bot_token)
-                for member in members:
-                    await client.send_message(member.telegram_chat_id, text)
-                    sent += 1
+            notified = await notify_members(session, text)
             # SET ... EX 48h: the date marker rolls over by itself, so no
             # recovery-delete is needed (unlike the stall watchdog).
             await redis.set(_BUDGET_KEY, marker, ex=48 * 3600)
-            return {"status": "over", "alerted": True, "sent": sent,
+            return {"status": "over", "alerted": True, **notified,
                     "today_tokens": today_tokens}
         finally:
             await redis.aclose()

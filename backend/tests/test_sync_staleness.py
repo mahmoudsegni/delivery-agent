@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from app.config import settings
+from app.integrations import notify
 from app.models.sync_state import SyncState
 from app.models.team import TeamMember
 from app.tasks import tfs_tasks
@@ -103,7 +104,15 @@ async def _run(monkeypatch, *, state=None, members=(), redis_data=None,
         async def send_message(self, chat_id, text):
             sent.append((chat_id, text))
 
-    monkeypatch.setattr(tfs_tasks, "TelegramClient", FakeTelegram)
+    class FakeWebex:
+        def __init__(self, token, base_url=None):
+            pass
+
+        async def send_to_email(self, email, text):
+            sent.append((email, text))
+
+    monkeypatch.setattr(notify, "TelegramClient", FakeTelegram)
+    monkeypatch.setattr(notify, "WebexClient", FakeWebex)
     result = await tfs_tasks.check_sync_staleness()
     return result, sent, redis
 
@@ -117,6 +126,16 @@ async def test_stalled_error_sync_alerts_each_linked_member_once(monkeypatch):
     assert "Backlog sync stalled" in sent[0][1]
     assert "TFS unreachable" in sent[0][1]
     assert redis.data["sync_stall_alert"] == state.last_sync_at.isoformat()
+
+
+async def test_stalled_sync_alerts_webex_only_member_by_email(monkeypatch):
+    # No chat id, real email, Webex live → the alert still reaches them (issue #74).
+    monkeypatch.setattr(settings, "webex_bot_token", "x")
+    monkeypatch.setattr(settings, "webex_live", True)
+    state = _state("error", 0.1, error="TFS unreachable")
+    result, sent, _ = await _run(monkeypatch, state=state, members=[_member("Sarah Chen", None)])
+    assert result["sent"] == 1 and result["skipped"] == []
+    assert sent[0][0] == "sarah@northwind.dev" and "TFS unreachable" in sent[0][1]
 
 
 async def test_same_stall_again_sends_nothing(monkeypatch):

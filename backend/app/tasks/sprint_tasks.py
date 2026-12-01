@@ -3,12 +3,9 @@
 import asyncio
 from datetime import date
 
-from sqlalchemy import select
-
 from app.config import settings
+from app.integrations.notify import notify_members
 from app.integrations.standup_state import get_redis
-from app.integrations.telegram_client import TelegramClient
-from app.models.team import TeamMember
 from app.services.forecast_service import forecast
 from app.services.sprint_service import SprintService
 from app.tasks.celery_app import celery_app
@@ -19,7 +16,7 @@ _EPISODE_TTL = 30 * 24 * 3600
 
 
 async def check_sprint_risk() -> dict:
-    """DM Telegram-linked members when the active sprint's forecast turns risky (once per risk episode)."""
+    """DM members when the active sprint's forecast turns risky (once per risk episode)."""
     if settings.sprint_risk_threshold <= 0:
         return {"skipped": "disabled"}
 
@@ -44,25 +41,15 @@ async def check_sprint_risk() -> dict:
             if await redis.get(key):
                 return {"status": "at_risk", "alerted": False}  # already alerted
 
-            members = (
-                await session.execute(
-                    select(TeamMember).where(TeamMember.telegram_chat_id.is_not(None))
-                )
-            ).scalars()
             days_left = (sprint.end_date - date.today()).days
             text = (
                 f"⚠️ Sprint \"{sprint.name}\" at risk: {prob}% on-time · "
                 f"p50 {payload['p50_days']}d vs {days_left}d left"
                 " — /forecast for the numbers"
             )
-            sent = 0
-            if settings.telegram_bot_token:
-                client = TelegramClient(settings.telegram_bot_token)
-                for member in members:
-                    await client.send_message(member.telegram_chat_id, text)
-                    sent += 1
+            notified = await notify_members(session, text)
             await redis.set(key, "1", ex=_EPISODE_TTL)
-            return {"status": "at_risk", "alerted": True, "sent": sent,
+            return {"status": "at_risk", "alerted": True, **notified,
                     "on_time_probability": prob}
         finally:
             await redis.aclose()

@@ -10,6 +10,7 @@ import uuid
 from datetime import date, timedelta
 
 from app.config import settings
+from app.integrations import notify
 from app.models.sprint import Sprint
 from app.models.team import TeamMember
 from app.tasks import sprint_tasks
@@ -108,7 +109,15 @@ async def _run(monkeypatch, *, sprint=None, payload=None, members=(),
         async def send_message(self, chat_id, text):
             sent.append((chat_id, text))
 
-    monkeypatch.setattr(sprint_tasks, "TelegramClient", FakeTelegram)
+    class FakeWebex:
+        def __init__(self, token, base_url=None):
+            pass
+
+        async def send_to_email(self, email, text):
+            sent.append((email, text))
+
+    monkeypatch.setattr(notify, "TelegramClient", FakeTelegram)
+    monkeypatch.setattr(notify, "WebexClient", FakeWebex)
     result = await sprint_tasks.check_sprint_risk()
     return result, sent, redis
 
@@ -158,6 +167,19 @@ async def test_at_risk_dms_each_linked_member_once(monkeypatch):
     assert "p50 14d vs 10d left" in sent[0][1]
     assert "/forecast" in sent[0][1]
     assert redis.data == {f"sprint_risk:{sprint.id}": "1"}
+    assert redis.ex == 30 * 24 * 3600
+
+
+async def test_at_risk_dms_webex_only_member_by_email(monkeypatch):
+    # No chat id, real email, Webex live → the alert still reaches them (issue #74).
+    monkeypatch.setattr(settings, "webex_bot_token", "x")
+    monkeypatch.setattr(settings, "webex_live", True)
+    result, sent, redis = await _run(
+        monkeypatch, payload={"on_time_probability": 0.3, "p50_days": 14},
+        members=[_member("Sarah Chen", None)],
+    )
+    assert result["sent"] == 1 and result["skipped"] == []
+    assert sent[0][0] == "sarah@northwind.dev" and "/forecast" in sent[0][1]
     assert redis.ex == 30 * 24 * 3600
 
 
