@@ -37,6 +37,25 @@ services:
     networks:
       - delivery-network
 
+  # One-shot: migrate + seed on boot so a fresh clone works with `up -d` alone.
+  # Re-seed explicitly: `docker compose exec backend python -m app.seed`.
+  init:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://delivery:delivery@postgres:5432/delivery_agent
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - delivery-network
+    command: sh -c "alembic upgrade head && python -m app.seed --if-empty"
+
   backend:
     build:
       context: ./backend
@@ -103,6 +122,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=3)"]
       interval: 30s
@@ -170,6 +191,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      init:
+        condition: service_completed_successfully
     networks:
       - delivery-network
     command: celery -A app.tasks.celery_app worker --loglevel=info -Q agent,default
@@ -221,6 +244,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      init:
+        condition: service_completed_successfully
     networks:
       - delivery-network
     # -c 1 serializes Claude sessions.
@@ -253,6 +278,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      init:
+        condition: service_completed_successfully
     networks:
       - delivery-network
     command: celery -A app.tasks.celery_app beat --loglevel=info
@@ -279,6 +306,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      init:
+        condition: service_completed_successfully
     networks:
       - delivery-network
     command: python -m app.integrations.telegram_bot

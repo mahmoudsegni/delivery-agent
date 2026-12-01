@@ -83,11 +83,12 @@ the tracker or message the team on its own. That invariant is the product.
 ```bash
 git clone https://github.com/mahmoudsegni/delivery-agent.git
 cd delivery-agent
-docker compose up -d                # 7 services, self-contained
-docker compose exec backend python -m app.seed   # fictional demo team
-# Web UI:      http://localhost:3000
-# API docs:    http://localhost:8000/docs   (FastAPI OpenAPI)
+docker compose up -d   # first boot: migrations + fictional demo team (DB empty only)
+# Web UI:      http://localhost:3002
+# API docs:    http://localhost:8002/docs   (FastAPI OpenAPI)
 ```
+
+Reset the demo data anytime: `docker compose exec backend python -m app.seed`.
 
 No Azure DevOps instance required — the seed loads the fictional **Northwind
 Dynamics** retail team with two sprints of realistic history. Real sync is

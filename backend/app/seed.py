@@ -7,10 +7,14 @@ with coherent, persisted data instead of empty Phase 1 views.
 
 Run inside the backend container:
 
-    docker exec delivery-agent-backend python -m app.seed
+    docker exec delivery-agent-backend python -m app.seed            # reset the demo
+    docker exec delivery-agent-backend python -m app.seed --if-empty  # seed only when the DB is empty
+
+(compose's one-shot `init` service runs migrations then `--if-empty` on boot.)
 """
 
 import asyncio
+import sys
 from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import delete, func, select
@@ -127,8 +131,12 @@ def _backfill_snapshots(
     return snaps
 
 
-async def seed() -> None:
+async def seed(if_empty: bool = False) -> None:
     async with async_session_maker() as session:
+        if if_empty and await session.scalar(select(func.count()).select_from(TeamMember)):
+            print("DB not empty — skipping seed (run without --if-empty to re-seed)")
+            return
+
         # Wipe in FK-safe order (children before parents).
         await session.execute(delete(StandupEntry))
         await session.execute(delete(StandupRound))
@@ -348,4 +356,4 @@ async def seed() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(seed())
+    asyncio.run(seed(if_empty="--if-empty" in sys.argv))

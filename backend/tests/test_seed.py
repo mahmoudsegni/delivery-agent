@@ -1,0 +1,69 @@
+"""Pure tests for the seed --if-empty guard (issue #75).
+
+Same philosophy as test_github_provider: no network, no DB — swap the session
+maker for one yielding a recording fake and assert the contract the compose
+`init` service depends on: --if-empty never wipes a populated DB, while an
+empty DB (or a plain run) still wipes and re-inserts.
+"""
+
+import asyncio
+from contextlib import asynccontextmanager
+
+import app.seed as seed_mod
+
+WIPES = 10  # delete() statements seed() issues before inserting anything
+
+
+class _FakeSession:
+    """Records execute() calls; scalar() always returns `count`."""
+
+    def __init__(self, count: int) -> None:
+        self.count = count
+        self.executed = 0
+
+    async def execute(self, stmt):
+        self.executed += 1
+
+    async def scalar(self, stmt):
+        return self.count
+
+    async def flush(self):
+        pass
+
+    async def commit(self):
+        pass
+
+    def add(self, obj):
+        pass
+
+    def add_all(self, objs):
+        pass
+
+
+def _patch_maker(monkeypatch, count: int) -> _FakeSession:
+    session = _FakeSession(count)
+
+    @asynccontextmanager
+    async def maker():
+        yield session
+
+    monkeypatch.setattr(seed_mod, "async_session_maker", maker)
+    return session
+
+
+def test_if_empty_skips_populated_db(monkeypatch):
+    session = _patch_maker(monkeypatch, count=7)
+    asyncio.run(seed_mod.seed(if_empty=True))
+    assert session.executed == 0  # nothing wiped
+
+
+def test_if_empty_seeds_empty_db(monkeypatch):
+    session = _patch_maker(monkeypatch, count=0)
+    asyncio.run(seed_mod.seed(if_empty=True))
+    assert session.executed == WIPES
+
+
+def test_plain_run_always_resets(monkeypatch):
+    session = _patch_maker(monkeypatch, count=7)
+    asyncio.run(seed_mod.seed())
+    assert session.executed == WIPES
