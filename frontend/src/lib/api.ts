@@ -31,6 +31,8 @@ export function setUserName(name: string): void {
 }
 
 const DECISION_PATH = /\/(approve|reject|merge|revise)$/;
+// Editing a pending proposal is a review act too: the name prompt applies.
+const EDIT_PROPOSAL = /\/proposals\/[^/?]+$/;
 
 function ensureUserName(): string {
   let name = getUserName();
@@ -46,7 +48,8 @@ function ensureUserName(): string {
 // Single fetch seam: prepends the configurable base URL and attaches the
 // user's name (the one place to swap in real auth later).
 export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
-  const isDecision = (init?.method || 'GET').toUpperCase() === 'POST' && DECISION_PATH.test(path);
+  const method = (init?.method || 'GET').toUpperCase();
+  const isDecision = (method === 'POST' && DECISION_PATH.test(path)) || (method === 'PATCH' && EDIT_PROPOSAL.test(path));
   const name = isDecision ? ensureUserName() : getUserName();
   const headers = new Headers(init?.headers);
   if (name) headers.set('X-User-Name', encodeURIComponent(name));
@@ -182,6 +185,15 @@ export async function approveProposal(id: string, reason?: string): Promise<unkn
 export async function rejectProposal(id: string, reason: string): Promise<unknown> {
   return json(await apiFetch(`/api/v1/agent/proposals/${id}/reject`, {
     method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ reason }),
+  }));
+}
+
+/** Edit a pending proposal before approving it (issue #69). */
+export async function updateProposal(
+  id: string, body: { content?: Record<string, unknown>; reasoning?: string },
+): Promise<unknown> {
+  return json(await apiFetch(`/api/v1/agent/proposals/${id}`, {
+    method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify(body),
   }));
 }
 

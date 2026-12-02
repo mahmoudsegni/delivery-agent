@@ -62,6 +62,13 @@ class ApproveRejectRequest(BaseModel):
     reason: str | None = Field(None, description="Optional reason for the action")
 
 
+class UpdateProposalRequest(BaseModel):
+    """Request body for editing a pending proposal before approving it."""
+
+    content: dict[str, Any] | None = Field(None, description="Replacement structured content")
+    reasoning: str | None = Field(None, description="Replacement reasoning")
+
+
 class CreateProposalRequest(BaseModel):
     """Request body for persisting a finished agent analysis as a proposal."""
 
@@ -118,6 +125,24 @@ def _reviewer(header_value: str | None) -> str:
     UI asks for a name once and sends it as ``X-User-Name``."""
     name = unquote(header_value or "").strip()  # UI URL-encodes (headers are ASCII)
     return name[:100] if name else "unknown"
+
+
+def _proposal_response(p: Proposal) -> ProposalResponse:
+    """One place that maps a Proposal row to the API shape every route returns."""
+    return ProposalResponse(
+        id=str(p.id),
+        type=p.type,
+        state=p.state,
+        content=p.content,
+        reasoning=p.reasoning,
+        confidence=p.confidence,
+        created_by_agent=p.created_by_agent,
+        reviewed_by=p.reviewed_by,
+        reviewed_at=p.reviewed_at,
+        created_at=p.created_at,
+        updated_at=p.updated_at,
+        execution_result=p.execution_result,
+    )
 
 
 ANALYSES = {"sprint_planning", "blocker_detection", "release_management"}
@@ -234,20 +259,7 @@ async def create_proposal(
 
     logger.info(f"Created proposal from agent analysis: {proposal.id} ({proposal.type})")
 
-    return ProposalResponse(
-        id=str(proposal.id),
-        type=proposal.type,
-        state=proposal.state,
-        content=proposal.content,
-        reasoning=proposal.reasoning,
-        confidence=proposal.confidence,
-        created_by_agent=proposal.created_by_agent,
-        reviewed_by=proposal.reviewed_by,
-        reviewed_at=proposal.reviewed_at,
-        created_at=proposal.created_at,
-        updated_at=proposal.updated_at,
-        execution_result=proposal.execution_result,
-    )
+    return _proposal_response(proposal)
 
 
 @router.get(
@@ -278,23 +290,7 @@ async def list_proposals(
     result = await db.execute(query)
     proposals = result.scalars().all()
 
-    return [
-        ProposalResponse(
-            id=str(p.id),
-            type=p.type,
-            state=p.state,
-            content=p.content,
-            reasoning=p.reasoning,
-            confidence=p.confidence,
-            created_by_agent=p.created_by_agent,
-            reviewed_by=p.reviewed_by,
-            reviewed_at=p.reviewed_at,
-            created_at=p.created_at,
-            updated_at=p.updated_at,
-            execution_result=p.execution_result,
-        )
-        for p in proposals
-    ]
+    return [_proposal_response(p) for p in proposals]
 
 
 @router.get(
@@ -329,20 +325,7 @@ async def get_proposal(
             detail=f"Proposal not found: {proposal_id}",
         )
 
-    return ProposalResponse(
-        id=str(proposal.id),
-        type=proposal.type,
-        state=proposal.state,
-        content=proposal.content,
-        reasoning=proposal.reasoning,
-        confidence=proposal.confidence,
-        created_by_agent=proposal.created_by_agent,
-        reviewed_by=proposal.reviewed_by,
-        reviewed_at=proposal.reviewed_at,
-        created_at=proposal.created_at,
-        updated_at=proposal.updated_at,
-        execution_result=proposal.execution_result,
-    )
+    return _proposal_response(proposal)
 
 
 @router.post(
@@ -406,20 +389,7 @@ async def approve_proposal(
 
     logger.info(f"Approved proposal: {proposal_id}")
 
-    return ProposalResponse(
-        id=str(proposal.id),
-        type=proposal.type,
-        state=proposal.state,
-        content=proposal.content,
-        reasoning=proposal.reasoning,
-        confidence=proposal.confidence,
-        created_by_agent=proposal.created_by_agent,
-        reviewed_by=proposal.reviewed_by,
-        reviewed_at=proposal.reviewed_at,
-        created_at=proposal.created_at,
-        updated_at=proposal.updated_at,
-        execution_result=proposal.execution_result,
-    )
+    return _proposal_response(proposal)
 
 
 @router.post(
@@ -480,20 +450,67 @@ async def reject_proposal(
 
     logger.info(f"Rejected proposal: {proposal_id}")
 
-    return ProposalResponse(
-        id=str(proposal.id),
-        type=proposal.type,
-        state=proposal.state,
-        content=proposal.content,
-        reasoning=proposal.reasoning,
-        confidence=proposal.confidence,
-        created_by_agent=proposal.created_by_agent,
-        reviewed_by=proposal.reviewed_by,
-        reviewed_at=proposal.reviewed_at,
-        created_at=proposal.created_at,
-        updated_at=proposal.updated_at,
-        execution_result=proposal.execution_result,
+    return _proposal_response(proposal)
+
+
+@router.patch(
+    "/proposals/{proposal_id}",
+    response_model=ProposalResponse,
+)
+async def update_proposal(
+    proposal_id: UUID,
+    request: UpdateProposalRequest,
+    x_user_name: str | None = Header(None),
+    db: AsyncSession = Depends(get_db),
+) -> ProposalResponse:
+    """
+    Edit a pending proposal before approving it ("fix two lines, then approve").
+
+    Executors read ``content`` at approval time, so the stored version is what
+    runs. The edit is flagged in ``execution_result``; no diff view, no history.
+
+    Raises:
+        HTTPException: 404 unknown id, 400 not pending_review or empty body.
+    """
+    if not request.model_fields_set:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Nothing to update: send content and/or reasoning",
+        )
+
+    result = await db.execute(
+        select(Proposal).where(Proposal.id == proposal_id)
     )
+    proposal = result.scalar_one_or_none()
+
+    if proposal is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Proposal not found: {proposal_id}",
+        )
+    if proposal.state != "pending_review":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot edit proposal in state: {proposal.state}. "
+                   f"Expected: pending_review",
+        )
+
+    if "content" in request.model_fields_set:
+        proposal.content = request.content
+    if "reasoning" in request.model_fields_set:
+        proposal.reasoning = request.reasoning
+    proposal.execution_result = {
+        **(proposal.execution_result or {}),
+        "edited_before_approval": True,
+        "edited_by": _reviewer(x_user_name),
+    }
+
+    await db.commit()
+    await db.refresh(proposal)
+
+    logger.info(f"Edited proposal before approval: {proposal_id}")
+
+    return _proposal_response(proposal)
 
 
 @router.post(

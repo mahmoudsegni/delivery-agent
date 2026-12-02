@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
-import { RefreshCw, Brain, Gauge, ClipboardList, Hourglass, Wrench, CheckCircle2, Check, X, ClipboardCheck, GitPullRequest, GitMerge } from 'lucide-react';
+import { RefreshCw, Brain, Gauge, ClipboardList, Hourglass, Wrench, CheckCircle2, Check, X, ClipboardCheck, GitPullRequest, GitMerge, Pencil } from 'lucide-react';
 import { Button } from '../../ui/Button';
 import { Badge, type Tone } from '../../ui/Badge';
 import { Modal } from '../../ui/Modal';
 import { EmptyState } from '../../ui/EmptyState';
-import { apiFetch, mergeCodingRun, reviseCodingRun } from '../../lib/api';
+import { apiFetch, mergeCodingRun, reviseCodingRun, updateProposal } from '../../lib/api';
 import { errMsg } from '../../lib/helpers';
 
 type Proposal = {
@@ -43,6 +43,8 @@ type ExecutionOutcome = {
   error?: string;
   approval_reason?: string;
   rejection_reason?: string;
+  edited_before_approval?: boolean;
+  edited_by?: string;
 };
 
 const STATE_TONE: Record<string, Tone> = {
@@ -69,6 +71,10 @@ const stateLabel = (s: string) => STATE_LABEL[s] || s;
 const stateTone = (s: string) => STATE_TONE[s] || 'neutral';
 const confidenceTone = (c: string): Tone => (c === 'high' ? 'success' : c === 'medium' ? 'orange' : 'danger');
 const formatDate = (d: string) => new Date(d).toLocaleString();
+/** The LLM-drafted text a reviewer may fix before approving: [content key, text]. */
+const editableText = (c: Record<string, unknown> | null): ['content' | 'markdown', string] | null =>
+  typeof c?.content === 'string' ? ['content', c.content]
+    : typeof c?.markdown === 'string' ? ['markdown', c.markdown] : null;
 
 export function ProposalsPage() {
   const [proposals, setProposals] = useState<Proposal[]>([]);
@@ -77,6 +83,8 @@ export function ProposalsPage() {
   const [selectedProposal, setSelectedProposal] = useState<Proposal | null>(null);
   const [filter, setFilter] = useState<string>('all');
   const [actionLoading, setActionLoading] = useState(false);
+  // Draft text while editing a pending proposal; null = not editing.
+  const [editText, setEditText] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [modalMode, setModalMode] = useState<'reject' | 'request_changes'>('reject');
@@ -88,8 +96,9 @@ export function ProposalsPage() {
       const url = filterState === 'all' ? '/api/v1/agent/proposals' : `/api/v1/agent/proposals?state=${filterState}`;
       const response = await apiFetch(url);
       if (!response.ok) throw new Error('Failed to fetch proposals');
-      const data = await response.json();
+      const data: Proposal[] = await response.json();
       setProposals(data);
+      return data;
     } catch (err) {
       setError(errMsg(err, 'Failed to fetch proposals'));
     } finally {
@@ -197,6 +206,25 @@ export function ProposalsPage() {
     }
   };
 
+  // "Fix two lines, then approve": store the edited text on the pending
+  // proposal so approval (and the executor) uses the corrected version.
+  const saveEdit = async (p: Proposal) => {
+    const editable = editableText(p.content);
+    if (!editable || editText === null) return;
+    setActionLoading(true);
+    try {
+      await updateProposal(p.id, { content: { ...p.content, [editable[0]]: editText } });
+      setEditText(null);
+      // Reselect the fresh row so the panel shows server state.
+      const list = await fetchProposals(filter);
+      setSelectedProposal(list?.find((x) => x.id === p.id) ?? null);
+    } catch (err) {
+      setError(errMsg(err, 'Failed to save edit'));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   return (
     <>
       <header className="header">
@@ -242,7 +270,7 @@ export function ProposalsPage() {
               proposals.map((p) => (
                 <div
                   key={p.id}
-                  onClick={() => setSelectedProposal(p)}
+                  onClick={() => { setSelectedProposal(p); setEditText(null); }}
                   className={`proposal-row ${selectedProposal?.id === p.id ? 'selected' : ''}`}
                 >
                   <div className="proposal-row-top">
@@ -306,12 +334,11 @@ export function ProposalsPage() {
 
                 {!isCodingPr(selectedProposal) && selectedProposal.content && (() => {
                   const c = selectedProposal.content;
-                  const agentText: string | null = typeof c?.content === 'string' ? c.content : null;
-                  const mdText: string | null = typeof c?.markdown === 'string' ? c.markdown : null;
+                  const editable = editableText(c);
                   const toolCalls: { name?: string }[] = Array.isArray(c?.tool_calls) ? c.tool_calls : [];
                   // A proposal that hasn't been processed yet only carries the
                   // original request payload — there's no agent output to show.
-                  const isUnprocessed = agentText === null && mdText === null && c?.request_payload !== undefined;
+                  const isUnprocessed = editable === null && c?.request_payload !== undefined;
 
                   return (
                     <div className="proposal-detail-section">
@@ -322,12 +349,19 @@ export function ProposalsPage() {
                           <Hourglass size={14} strokeWidth={2.5} />
                           <span>Waiting for the agent to process this request. Refresh in a few seconds.</span>
                         </div>
-                      ) : agentText !== null ? (
-                        <div className="proposal-pre">{agentText}</div>
-                      ) : mdText !== null ? (
-                        <pre className="proposal-pre" style={{ whiteSpace: 'pre-wrap' }}>{mdText}</pre>
-                      ) : (
+                      ) : editable === null ? (
                         <pre className="proposal-pre">{JSON.stringify(c, null, 2)}</pre>
+                      ) : editText !== null ? (
+                        <textarea
+                          className="proposal-pre"
+                          value={editText}
+                          onChange={(e) => setEditText(e.target.value)}
+                          style={{ display: 'block', width: '100%', minHeight: 160, resize: 'vertical', color: 'var(--ink)' }}
+                        />
+                      ) : editable[0] === 'content' ? (
+                        <div className="proposal-pre">{editable[1]}</div>
+                      ) : (
+                        <pre className="proposal-pre" style={{ whiteSpace: 'pre-wrap' }}>{editable[1]}</pre>
                       )}
 
                       {toolCalls.length > 0 && (
@@ -357,17 +391,35 @@ export function ProposalsPage() {
 
                 {selectedProposal.state === 'pending_review' && (
                   <div className="proposal-detail-section" style={{ display: 'flex', gap: 12 }}>
-                    <Button variant="success" onClick={() => approveProposal(selectedProposal.id)} disabled={actionLoading} icon={<Check size={15} strokeWidth={3} />} style={{ flex: 1, justifyContent: 'center' }}>
-                      Approve
-                    </Button>
-                    {isCodingPr(selectedProposal) ? (
-                      <Button variant="secondary" onClick={() => { setModalMode('request_changes'); setShowRejectModal(true); }} disabled={actionLoading} icon={<Wrench size={15} strokeWidth={2.5} />} style={{ flex: 1, justifyContent: 'center' }}>
-                        Request changes
-                      </Button>
+                    {editText !== null ? (
+                      <>
+                        <Button variant="primary" onClick={() => saveEdit(selectedProposal)} disabled={actionLoading || !editText.trim()} icon={<Check size={15} strokeWidth={3} />} style={{ flex: 1, justifyContent: 'center' }}>
+                          Save edits
+                        </Button>
+                        <Button variant="secondary" onClick={() => setEditText(null)} disabled={actionLoading} icon={<X size={15} strokeWidth={3} />} style={{ flex: 1, justifyContent: 'center' }}>
+                          Cancel
+                        </Button>
+                      </>
                     ) : (
-                      <Button variant="danger" onClick={() => { setModalMode('reject'); setShowRejectModal(true); }} disabled={actionLoading} icon={<X size={15} strokeWidth={3} />} style={{ flex: 1, justifyContent: 'center' }}>
-                        Reject
-                      </Button>
+                      <>
+                        {editableText(selectedProposal.content) && (
+                          <Button variant="secondary" onClick={() => setEditText(editableText(selectedProposal.content)![1])} disabled={actionLoading} icon={<Pencil size={15} strokeWidth={2.5} />} style={{ flex: 1, justifyContent: 'center' }}>
+                            Edit
+                          </Button>
+                        )}
+                        <Button variant="success" onClick={() => approveProposal(selectedProposal.id)} disabled={actionLoading} icon={<Check size={15} strokeWidth={3} />} style={{ flex: 1, justifyContent: 'center' }}>
+                          Approve
+                        </Button>
+                        {isCodingPr(selectedProposal) ? (
+                          <Button variant="secondary" onClick={() => { setModalMode('request_changes'); setShowRejectModal(true); }} disabled={actionLoading} icon={<Wrench size={15} strokeWidth={2.5} />} style={{ flex: 1, justifyContent: 'center' }}>
+                            Request changes
+                          </Button>
+                        ) : (
+                          <Button variant="danger" onClick={() => { setModalMode('reject'); setShowRejectModal(true); }} disabled={actionLoading} icon={<X size={15} strokeWidth={3} />} style={{ flex: 1, justifyContent: 'center' }}>
+                            Reject
+                          </Button>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -441,6 +493,7 @@ function ExecutionResult({ result }: { result?: ExecutionOutcome | null }) {
     <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginTop: 10 }}>
       {result.rejection_reason && <div>Reason: {result.rejection_reason}</div>}
       {result.approval_reason && <div>Note: {result.approval_reason}</div>}
+      {result.edited_before_approval && <div>Edited before approval by {result.edited_by}.</div>}
       {result.action === 'notify_owners' && (
         <>
           <div>Webex: notified {result.sent?.length || 0} owner(s).</div>
