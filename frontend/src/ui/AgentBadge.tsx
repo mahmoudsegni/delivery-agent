@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { Bot, ExternalLink } from 'lucide-react';
 
 // Small status pill for a task's coding-agent run (shown on board/backlog cards).
 const AGENT_STATUS: Record<string, { label: string; bg: string; fg: string }> = {
@@ -32,7 +32,7 @@ export function AgentBadge({ status, onClick, prUrl }: AgentBadgeProps) {
   const showPr = !!prUrl && (status === 'pr_open' || status === 'merged');
   const content = (
     <>
-      🤖 {s.label}
+      <Bot size={11} strokeWidth={2.25} style={{ flexShrink: 0 }} /> {s.label}
       {showPr && (
         <a
           href={prUrl!}

@@ -21,8 +21,10 @@ from sqlalchemy import delete, func, select
 
 from app.database import async_session_maker
 from app.models.agent_run import AgentRun
+from app.models.agent_run_event import AgentRunEvent
 from app.models.confidence import ConfidenceSnapshot
 from app.models.feature import Feature
+from app.models.llm_call import LLMCall
 from app.models.proposal import Proposal
 from app.models.sprint import Sprint
 from app.models.standup import StandupEntry, StandupRound
@@ -141,6 +143,8 @@ async def seed(if_empty: bool = False) -> None:
         await session.execute(delete(StandupEntry))
         await session.execute(delete(StandupRound))
         await session.execute(delete(ConfidenceSnapshot))
+        await session.execute(delete(AgentRunEvent))  # references agent_runs
+        await session.execute(delete(LLMCall))
         await session.execute(delete(AgentRun))  # references tasks + proposals
         await session.execute(delete(Task))
         await session.execute(delete(Feature))  # referenced by tasks
@@ -217,6 +221,7 @@ async def seed(if_empty: bool = False) -> None:
 
         # Tasks, assigned to the matching stream's sprint.
         blocker_backdate = datetime.now(timezone.utc) - timedelta(days=5)
+        task_by_ext: dict[int, Task] = {}
         for external_id, title, status_, assignee_short, points in TASKS:
             if external_id in MESSAGING_IDS:
                 sprint_id = messaging_sprint.id
@@ -239,12 +244,13 @@ async def seed(if_empty: bool = False) -> None:
             if external_id in BLOCKER_IDS:
                 task.updated_at = blocker_backdate
             session.add(task)
+            task_by_ext[external_id] = task
 
         # Backfilled daily confidence trend: Storefront improving -> Ahead,
-        # Loyalty declining -> Behind.
+        # Loyalty declining -> Behind (but healthy; portfolio avg stays green).
         snapshots = (
-            _backfill_snapshots(messaging_sprint.id, 55.0, 78.0, ahead_on_last=True)
-            + _backfill_snapshots(calendar_sprint.id, 58.0, 46.0, ahead_on_last=False)
+            _backfill_snapshots(messaging_sprint.id, 60.0, 84.0, ahead_on_last=True)
+            + _backfill_snapshots(calendar_sprint.id, 84.0, 76.0, ahead_on_last=False)
         )
         session.add_all(snapshots)
 
@@ -331,6 +337,83 @@ async def seed(if_empty: bool = False) -> None:
             ),
         ]
         session.add_all(project_proposals + escalations)
+
+        # Demo coding-agent runs: a living workforce — two merged (hours
+        # saved > 0), one in flight, two PRs awaiting review.
+        await session.flush()  # populate task ids
+        redis_task = task_by_ext[4118]
+        elastic_task = task_by_ext[4119]
+        refactor_task = task_by_ext[4108]
+        cdn_task = task_by_ext[4111]
+        redis_task.status = "done"
+        redis_task.estimated_hours = 10
+        elastic_task.status = "done"
+        elastic_task.estimated_hours = 14
+        refactor_task.status = "in_progress"
+        now = datetime.now(timezone.utc)
+        demo_runs = [
+            AgentRun(
+                task_id=redis_task.id,
+                status="merged",
+                branch_name="feature/redis-sentinel",
+                pr_id="481",
+                pr_url="https://dev.azure.com/contoso/storefront/_git/services/pullrequest/481",
+                cost_estimate=1.2,
+                repository="storefront-services",
+                created_at=now - timedelta(days=6),
+                updated_at=now - timedelta(days=4),
+            ),
+            AgentRun(
+                task_id=elastic_task.id,
+                status="merged",
+                branch_name="feature/elastic-logs",
+                pr_id="487",
+                pr_url="https://dev.azure.com/contoso/platform/_git/lib/pullrequest/487",
+                cost_estimate=1.8,
+                repository="platform-lib",
+                created_at=now - timedelta(days=5),
+                updated_at=now - timedelta(days=2),
+            ),
+            AgentRun(
+                task_id=refactor_task.id,
+                status="running",
+                branch_name="feature/qa-phase-10",
+                cost_estimate=0.4,
+                repository="storefront-web",
+                created_at=now - timedelta(hours=2),
+            ),
+            AgentRun(
+                task_id=cdn_task.id,
+                status="pr_open",
+                branch_name="feature/cdn-poc",
+                pr_id="492",
+                pr_url="https://dev.azure.com/contoso/platform/_git/lib/pullrequest/492",
+                cost_estimate=0.9,
+                repository="platform-lib",
+                created_at=now - timedelta(days=1),
+            ),
+        ]
+        session.add_all(demo_runs)
+
+        # LLM ledger so the usage strip reads real (tokens + latency).
+        llm_calls = [
+            LLMCall(
+                feature=f, model="llama-3.3-70b-versatile",
+                prompt_tokens=p, completion_tokens=c,
+                total_tokens=p + c, latency_ms=l,
+                created_at=now - timedelta(days=d, hours=h),
+            )
+            for f, p, c, l, d, h in (
+                ("autopilot", 2100, 340, 1840, 6, 1),
+                ("autopilot", 1850, 290, 1610, 5, 3),
+                ("coding", 4300, 910, 3220, 5, 1),
+                ("planning", 2600, 410, 2080, 3, 6),
+                ("coding", 3900, 860, 2950, 2, 2),
+                ("standup", 900, 220, 1180, 1, 4),
+                ("standup", 940, 205, 1210, 0, 6),
+            )
+        ]
+        session.add_all(llm_calls)
 
         await session.commit()
 

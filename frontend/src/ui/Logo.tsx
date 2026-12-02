@@ -23,7 +23,7 @@ export function Logo({ sprint }: LogoProps) {
         >
           <span style={{ width: 11, height: 11, borderRadius: 3, background: 'rgba(255,255,255,0.92)' }} />
         </span>
-        <span className="sidebar-logo">Delivery Agent</span>
+        <span className="sidebar-logo">DeliverAI</span>
       </div>
       {sprint && <div className="sidebar-sub">{sprint}</div>}
     </div>
