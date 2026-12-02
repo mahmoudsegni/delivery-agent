@@ -13,6 +13,7 @@ from app.schemas.team import AbsenceCreate
 from app.services.team_service import (
     WORKDAY_HOURS,
     absent_workdays,
+    count_workdays,
     effective_capacity_hours,
 )
 
@@ -53,6 +54,14 @@ def test_weekends_excluded():
 def test_absence_outside_sprint_counts_zero():
     a = FakeAbsence(date(2026, 10, 5), date(2026, 10, 9))
     assert absent_workdays([a], SPRINT.start_date, SPRINT.end_date) == 0
+    assert effective_capacity_hours(FakeMember(), SPRINT, [a]) == 60
+
+
+def test_count_workdays_is_inclusive_and_skips_weekends():
+    mon, fri = date(2026, 11, 16), date(2026, 11, 20)
+    assert count_workdays(mon, fri) == 5
+    assert count_workdays(mon, mon) == 1
+    assert count_workdays(date(2026, 11, 21), date(2026, 11, 22)) == 0
 
 
 def test_capacity_clamps_at_zero_when_away_whole_sprint():
