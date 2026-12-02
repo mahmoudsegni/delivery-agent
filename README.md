@@ -41,6 +41,10 @@ Telegram.
 - **Conversational Q&A** — "what slipped this sprint?", "who's blocked?" over
   the live workspace (`features/ask`)
 
+## Demo
+
+**[1-minute video](https://github.com/mahmoudsegni/delivery-agent/releases/download/v0.2.0/delivery-agent-demo.mp4)** — the whole product in one loop: the agent drafts a sprint and ships code end-to-end, every action lands as a proposal, and nothing touches your tracker until you click Approve. Works with Azure DevOps / TFS, Jira, GitHub and Linear.
+
 ## Screenshots
 
 **Command Center** — portfolio confidence, stream health, and the decision queue
