@@ -148,6 +148,46 @@ def test_analyze_endpoint_translates_groq_error_to_502():
         settings.demo_mode, settings.groq_api_key = was_demo, was_key
 
 
+def test_ask_endpoint_replays_in_demo_mode_without_key(monkeypatch):
+    """POST /agent/ask must work with DEMO_MODE=true and no key (issue #71)."""
+    from app.api.v1.agent import AskRequest, ask_delivery_manager
+    from app.services.ask_service import AskService
+
+    async def no_snapshot(self):  # the DB read lives here; stub it out
+        return {}
+
+    monkeypatch.setattr(AskService, "assemble_snapshot", no_snapshot)
+    was_demo, was_key = settings.demo_mode, settings.groq_api_key
+    settings.demo_mode, settings.groq_api_key = True, ""
+    try:
+        resp = asyncio.run(
+            ask_delivery_manager(
+                AskRequest(question="What should I worry about this sprint?"), db=None
+            )
+        )
+        assert resp.answer.strip() and "**" in resp.answer  # markdown, not JSON
+        assert resp.generated_at is not None
+    finally:
+        settings.demo_mode, settings.groq_api_key = was_demo, was_key
+
+
+def test_ask_endpoint_503_without_key_when_not_demo():
+    from fastapi import HTTPException
+
+    from app.api.v1.agent import AskRequest, ask_delivery_manager
+
+    was_demo, was_key = settings.demo_mode, settings.groq_api_key
+    settings.demo_mode, settings.groq_api_key = False, ""
+    try:
+        import pytest
+
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(ask_delivery_manager(AskRequest(question="what slipped?"), db=None))
+        assert exc.value.status_code == 503
+    finally:
+        settings.demo_mode, settings.groq_api_key = was_demo, was_key
+
+
 def test_demo_responses_stay_in_the_fictional_world():
     corpus = "\n".join(
         demo_completion(msg(p))

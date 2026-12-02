@@ -552,9 +552,10 @@ async def ask_delivery_manager(
 
     The server assembles a fresh snapshot (streams, confidence, sprint, AI
     workforce, standup, pending decisions) per question — the model answers
-    ONLY from that data. Error mapping mirrors /analyze.
+    ONLY from that data. Error mapping mirrors /analyze; DEMO_MODE replays a
+    recorded answer with no API key.
     """
-    if not settings.groq_api_key:
+    if not settings.demo_mode and not settings.groq_api_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Groq API key not configured. Set GROQ_API_KEY environment variable.",
