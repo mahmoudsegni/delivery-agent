@@ -400,10 +400,10 @@ async def seed(if_empty: bool = False) -> None:
             LLMCall(
                 feature=f, model="llama-3.3-70b-versatile",
                 prompt_tokens=p, completion_tokens=c,
-                total_tokens=p + c, latency_ms=l,
+                total_tokens=p + c, latency_ms=ms,
                 created_at=now - timedelta(days=d, hours=h),
             )
-            for f, p, c, l, d, h in (
+            for f, p, c, ms, d, h in (
                 ("autopilot", 2100, 340, 1840, 6, 1),
                 ("autopilot", 1850, 290, 1610, 5, 3),
                 ("coding", 4300, 910, 3220, 5, 1),

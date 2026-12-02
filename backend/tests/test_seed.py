@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 
 import app.seed as seed_mod
 
-WIPES = 10  # delete() statements seed() issues before inserting anything
+WIPES = 12  # delete() statements seed() issues before inserting anything
 
 
 class _FakeSession:
