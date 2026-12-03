@@ -74,13 +74,14 @@ app.mount("/", mcp_server.http_app)
 
 
 # Optional passcode gate for exposed deployments (issue #8). Off unless
-# PASSCODE is set. Exempt: the unlock page itself, health probes, and CORS
-# preflights (browsers send neither cookies nor custom headers on OPTIONS).
+# PASSCODE is set. Exempt: the unlock page itself, health probes, CORS
+# preflights (browsers send neither cookies nor custom headers on OPTIONS),
+# and inbound webhooks (machines with their own HMAC auth, no cookie).
 @app.middleware("http")
 async def passcode_gate(request: Request, call_next):
     path = request.url.path
     if settings.passcode and request.method != "OPTIONS" and not path.startswith(
-        ("/api/v1/passcode", "/api/v1/health")
+        ("/api/v1/passcode", "/api/v1/health", "/api/v1/webhooks")
     ):
         ip = request.client.host if request.client else "unknown"
         if passcode_locked(ip):

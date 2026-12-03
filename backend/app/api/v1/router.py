@@ -21,6 +21,7 @@ from app.api.v1.standup import router as standup_router
 from app.api.v1.streams import router as streams_router
 from app.api.v1.tasks import router as tasks_router
 from app.api.v1.team import router as team_router
+from app.api.v1.webhooks import router as webhooks_router
 from app.config import settings
 from app.database import get_db
 from app.dependencies import (
@@ -49,6 +50,7 @@ router.include_router(exec_router)
 router.include_router(briefs_router)
 router.include_router(autopilot_router)
 router.include_router(dashboard_router)
+router.include_router(webhooks_router)
 router.include_router(ws.router)
 
 

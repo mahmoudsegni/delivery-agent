@@ -108,6 +108,9 @@ class Settings(BaseSettings):
     # repo as "owner/name"; token needs repo scope for write-back (PUSH_ENABLED)
     github_repo: str = ""
     github_token: str = ""
+    # Optional: lets GitHub's webhook (POST /api/v1/webhooks/github) trigger an
+    # instant backlog sync instead of waiting for the periodic pull (#84).
+    github_webhook_secret: str = ""
 
     # Jira Cloud (INTEGRATION_PROVIDER=jira)
     # Site base URL; auth is email + API token (Basic), JQL scopes the sync.
