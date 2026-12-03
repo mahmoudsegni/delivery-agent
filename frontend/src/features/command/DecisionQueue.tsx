@@ -247,6 +247,13 @@ export function DecisionQueue() {
     <>
       {error && <div className="alert alert-error" style={{ marginBottom: 14 }}>{error}</div>}
 
+      {/* Plain navigation, not apiFetch: the passcode cookie rides along (#80). */}
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 14 }}>
+        <a className="btn btn-secondary" href="/api/v1/decisions.csv" download>
+          Export CSV
+        </a>
+      </div>
+
       {overdueTotal > 0 && (
         <div style={{ color: 'var(--ink-mute)', fontSize: 12, marginBottom: 14 }}>
           ⏳ {overdue.agent} agent + {overdue.human} human proposals waiting &gt;24h — oldest{' '}

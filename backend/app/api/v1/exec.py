@@ -8,10 +8,12 @@ escalations first, then wider scope (portfolio < stream < project), oldest
 first within a rank.
 """
 
+import csv
+import io
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -69,6 +71,58 @@ def _summary(proposal: Proposal, run: AgentRun | None, task_title: str | None) -
         if first_line:
             return first_line[:200]
     return proposal.type.replace("_", " ").capitalize()
+
+
+# States with a human decision recorded (reviewed_by / reviewed_at set).
+_DECIDED = ("approved", "rejected", "executed", "failed")
+
+
+def _utc(dt: datetime) -> datetime:
+    """Naive timestamps (SQLite) are UTC; aware ones are converted."""
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+@router.get("/decisions.csv")
+async def export_decisions_csv(db: AsyncSession = Depends(get_db)) -> Response:
+    """Decision audit: every decided proposal as CSV — who decided what, when, after how long.
+
+    Header and row order must stay in sync — pinned by test_decision_audit.
+    """
+    proposals = (
+        (
+            await db.execute(
+                select(Proposal)
+                .where(Proposal.state.in_(_DECIDED))
+                .order_by(Proposal.reviewed_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        ["decided_at", "decision", "type", "scope", "authored_by", "decided_by", "wait_hours", "summary"]
+    )
+    for p in proposals:
+        reviewed_at = _utc(p.reviewed_at)
+        writer.writerow(
+            [
+                reviewed_at.isoformat(timespec="seconds"),
+                p.state,
+                p.type,
+                p.scope,
+                f"agent:{p.created_by_agent}" if p.created_by_agent else "human",
+                p.reviewed_by or "",
+                round((reviewed_at - _utc(p.created_at)).total_seconds() / 3600, 1),
+                _summary(p, None, None),
+            ]
+        )
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="decisions.csv"'},
+    )
 
 
 @router.get("/decisions", response_model=list[DecisionItem])
