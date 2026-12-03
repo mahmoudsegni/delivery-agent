@@ -19,9 +19,14 @@ from app.services.agent_analysis_service import AgentAnalysisService
 from app.services.ask_service import AskService
 from app.services.groq_client import GroqError, groq_chat
 from app.tasks.agent_tasks import process_agent_request
+from app.ws.publisher import publish_event
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 logger = logging.getLogger(__name__)
+
+# Live update (issue #83): a decision moves the proposals list and the
+# Command Center queue for every open browser, not just the reviewer's.
+_DECISION_INVALIDATION = {"type": "invalidate", "keys": [["agent-proposals"], ["decisions"]]}
 
 
 # Request/Response schemas
@@ -386,6 +391,7 @@ async def approve_proposal(
 
     await db.commit()
     await db.refresh(proposal)
+    await publish_event(_DECISION_INVALIDATION)
 
     logger.info(f"Approved proposal: {proposal_id}")
 
@@ -447,6 +453,7 @@ async def reject_proposal(
 
     await db.commit()
     await db.refresh(proposal)
+    await publish_event(_DECISION_INVALIDATION)
 
     logger.info(f"Rejected proposal: {proposal_id}")
 

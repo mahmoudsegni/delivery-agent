@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+import asyncio
 import secrets
 
 from fastapi import FastAPI, Request
@@ -19,6 +20,7 @@ from app.dependencies import (
     register_passcode_failure,
 )
 from app import mcp_server  # module: mcp_server.server / mcp_server.http_app
+from app.ws.publisher import redis_to_websockets
 
 
 @asynccontextmanager
@@ -30,7 +32,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     # Startup
     async with mcp_server.server.session_manager.run():
-        yield
+        # Redis pub/sub → WebSocket fan-out (issue #83), API process only.
+        bridge = asyncio.create_task(redis_to_websockets())
+        try:
+            yield
+        finally:
+            bridge.cancel()
+            await asyncio.gather(bridge, return_exceptions=True)
     # Shutdown
     await async_engine.dispose()
 

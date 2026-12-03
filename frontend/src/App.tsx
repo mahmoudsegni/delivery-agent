@@ -21,6 +21,7 @@ import { AgentActivityProvider } from './notifications/AgentActivityProvider';
 import { StandupForm } from './features/standup/StandupForm';
 import { CommandPalette } from './ui/CommandPalette';
 import { useSprints, useSnapshotSprint } from './hooks/useApi';
+import { useLiveUpdates } from './hooks/useLiveUpdates';
 import type { PaletteAction } from './lib/paletteItems';
 import type { MemberHit, TaskHit } from './types';
 
@@ -35,6 +36,7 @@ export default function App() {
 }
 
 function MainApp() {
+  useLiveUpdates(); // socket-driven refetches (issue #83)
   const [page, setPage] = useState<Page>('command');
   const [showCapacity, setShowCapacity] = useState(true);
   const [teamFilter, setTeamFilter] = useState<string | null>(null);

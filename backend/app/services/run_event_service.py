@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 
 from app.models.agent_run_event import AgentRunEvent
 from app.tasks.db import create_task_session
+from app.ws.publisher import publish_event
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,11 @@ class RunEventRecorder:
                     )
                 )
                 await session.commit()
+                # Live update (issue #83): every visible status change emits an
+                # event, so this one choke point covers started/PR/merged/failed.
+                await publish_event(
+                    {"type": "invalidate", "keys": [["coding-runs"], ["run-events", self.run_id]]}
+                )
         except Exception as exc:  # noqa: BLE001 - telemetry must not fail a run
             logger.warning(
                 "run-event emit failed (run=%s, kind=%s): %s", self.run_id, kind, exc

@@ -175,9 +175,10 @@ export function useStream(id: string | null) {
 }
 
 // Proposals list (PRs page joins these to runs by proposal_id; the sidebar
-// shows the pending-review count). One shared 10s poll.
+// shows the pending-review count). The live-updates socket invalidates it on
+// every decision; the poll is only the safety net.
 export function useProposals() {
-  return useQuery({ queryKey: proposalKeys.all, queryFn: () => listProposals(), refetchInterval: 10_000 });
+  return useQuery({ queryKey: proposalKeys.all, queryFn: () => listProposals(), refetchInterval: 30_000 });
 }
 
 // Approving/declining an escalation or operational proposal should refresh both
@@ -217,9 +218,10 @@ export function useRejectProposal() {
 }
 
 // ---- Coding-agent runs ----
-// Poll so card badges follow the loop (dispatched → … → pr_open → merged).
+// Card badges follow the loop (dispatched → … → pr_open → merged); every run
+// event invalidates this over the socket, so the poll is only a safety net.
 export function useCodingRuns() {
-  return useQuery({ queryKey: codingKeys.all, queryFn: listCodingRuns, refetchInterval: 4000 });
+  return useQuery({ queryKey: codingKeys.all, queryFn: listCodingRuns, refetchInterval: 30_000 });
 }
 
 export function useMergeCodingRun() {
@@ -247,14 +249,15 @@ export function useReviseCodingRun() {
   });
 }
 
-// Live event feed for one run (the drawer). Polls faster than the runs list and
-// keeps the previous page while refetching so the feed doesn't flicker.
+// Live event feed for one run (the drawer). Each new event arrives as a
+// socket invalidation keyed on this run; keeps the previous page while
+// refetching so the feed doesn't flicker.
 export function useRunEvents(runId: string | null) {
   return useQuery({
     queryKey: runId ? runEventKeys.detail(runId) : ['run-events', 'none'],
     queryFn: () => getRunEvents(runId as string),
     enabled: !!runId,
-    refetchInterval: 2000,
+    refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   });
 }
@@ -270,9 +273,10 @@ export function useDispatchAgent() {
 }
 
 // ---- Executive layer (Command Center / Briefs / Autopilot / Ask) ----
-// The unified decision queue — polls like the proposals list.
+// The unified decision queue — invalidated over the socket on every decision,
+// same safety-net poll as the proposals list.
 export function useDecisions() {
-  return useQuery({ queryKey: decisionKeys.all, queryFn: getDecisions, refetchInterval: 10_000 });
+  return useQuery({ queryKey: decisionKeys.all, queryFn: getDecisions, refetchInterval: 30_000 });
 }
 
 // AI-workforce rollup; changes slowly, so a lazier poll.

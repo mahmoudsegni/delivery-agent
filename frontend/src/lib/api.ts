@@ -14,7 +14,7 @@ import type {
 // relative ("/api/v1/...") and flow through the Vite proxy. Set at build time
 // (VITE_API_BASE_URL) for the Azure DevOps extension bundle, where there is no
 // proxy and the iframe must call an absolute, reachable backend URL.
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
+export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 
 // ---- Who is using the app ----
 // There is no login on the LAN deployment. Decisions (approve / reject / merge)
