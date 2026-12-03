@@ -269,6 +269,33 @@ _RELEASE_NOTES = [
     ),
 ]
 
+# ------------------------------------------------------- sprint retro
+# Markdown — the sprint_service passes shipped/carried items and the sprint's
+# standup summaries and expects the four retro sections back.
+_RETRO = [
+    (
+        "## Sprint 2403 — Storefront retro\n\n"
+        "## Shipped\n"
+        "- Order-status journeys completed end to end (#4105, #4106) — Storefront\n"
+        "- Group-order invites merged for iOS (#4112) — Storefront\n"
+        "- Notification-flag regression fixed by the autonomous agent (#4117) — Storefront\n\n"
+        "## Carried over\n"
+        "- Dynamic order templates for confirmation mails (#4120) — still in review, "
+        "moves to Sprint 2404\n"
+        "- Elastic logging scaffold for #4119 — Loyalty & Infra, waiting on the "
+        "data-platform review\n\n"
+        "## Recurring blockers\n"
+        "- The data-platform review had no owner across three standups; it held both "
+        "Loyalty & Infra items (#4111, #4119).\n"
+        "- Review throughput: #4114 and #4120 sat in review longer than anything worked "
+        "in progress.\n\n"
+        "## Suggested changes\n"
+        "- Assign a data-platform review owner at sprint planning instead of ad hoc.\n"
+        "- Cap work in progress on Storefront so reviews are cleared before new pulls.\n"
+        "- Book the CDN decision (#4111) for the first day of Sprint 2404.\n"
+    ),
+]
+
 # ------------------------------------------------------- ask-the-DM answers
 _ASK = [
     (
@@ -312,6 +339,7 @@ _KINDS: tuple[tuple[str, list], ...] = (
     ("candidate backlog items", _SPRINT_PLAN),
     ("release readiness facts", _RELEASE),
     ("draft release notes", _RELEASE_NOTES),
+    ("draft a sprint retro", _RETRO),
     ("morning brief", _BRIEF),
     ("autonomous ai coding agent", _TRIAGE),
 )

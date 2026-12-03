@@ -23,6 +23,7 @@ from app.schemas.task import TaskListResponse, TaskResponse
 from app.services.forecast_service import forecast
 from app.services.sprint_service import (
     PendingReleaseNotesError,
+    PendingRetroError,
     SprintNotFoundError,
     SprintService,
 )
@@ -203,6 +204,32 @@ async def draft_release_notes(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(e),
         )
+    return ProposalResponse.model_validate(proposal, from_attributes=True)
+
+
+@router.post(
+    "/{sprint_id}/retro",
+    response_model=ProposalResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def draft_retro(
+    sprint_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ProposalResponse:
+    """Draft a sprint retro digest → pending_review proposal (sprint must be completed)."""
+    service = SprintService(db)
+    try:
+        proposal = await service.draft_retro(sprint_id)
+        await db.commit()
+    except SprintNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Sprint not found: {sprint_id}",
+        )
+    except PendingRetroError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     return ProposalResponse.model_validate(proposal, from_attributes=True)
 
 

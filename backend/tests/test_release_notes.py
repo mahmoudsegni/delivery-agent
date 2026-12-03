@@ -60,6 +60,9 @@ class FakeResult:
     def scalar_one_or_none(self):
         return self._rows[0] if self._rows else None
 
+    def one(self):
+        return self._rows[0]
+
     def scalars(self):
         return self
 

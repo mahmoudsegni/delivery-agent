@@ -2,7 +2,7 @@
 
 import json
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.proposal import Proposal
 from app.models.sprint import Sprint
+from app.models.standup import StandupRound
 from app.models.task import Task
 from app.schemas.sprint import (
     SprintBurndown,
@@ -31,6 +32,12 @@ class SprintNotFoundError(Exception):
 
 class PendingReleaseNotesError(Exception):
     """Raised when a release-notes draft for this sprint awaits review."""
+
+    pass
+
+
+class PendingRetroError(Exception):
+    """Raised when a retro digest for this sprint awaits review."""
 
     pass
 
@@ -353,19 +360,10 @@ class SprintService:
         """
         sprint = await self.get_sprint(sprint_id)
 
-        pending = (
-            await self.db.execute(
-                select(Proposal).where(
-                    Proposal.type == "release_notes",
-                    Proposal.state == "pending_review",
-                )
+        if await self._pending_draft("release_notes", sprint_id):
+            raise PendingReleaseNotesError(
+                f"A release-notes draft for {sprint.name} is already pending review."
             )
-        ).scalars()
-        for p in pending:
-            if (p.content or {}).get("sprint_id") == str(sprint_id):
-                raise PendingReleaseNotesError(
-                    f"A release-notes draft for {sprint.name} is already pending review."
-                )
 
         done = await self.get_sprint_tasks(sprint_id, status="done")
         facts = [
@@ -404,6 +402,99 @@ class SprintService:
             reasoning=f"Release notes draft for {sprint.name} from {len(done)} done item(s).",
             confidence="medium",
             created_by_agent="release-notes",
+        )
+        self.db.add(proposal)
+        await self.db.flush()
+        await self.db.refresh(proposal)
+        return proposal
+
+    async def _pending_draft(self, proposal_type: str, sprint_id: UUID) -> Proposal | None:
+        """The pending_review proposal of ``proposal_type`` for this sprint, if any."""
+        pending = (
+            await self.db.execute(
+                select(Proposal).where(
+                    Proposal.type == proposal_type,
+                    Proposal.state == "pending_review",
+                )
+            )
+        ).scalars()
+        return next(
+            (p for p in pending if (p.content or {}).get("sprint_id") == str(sprint_id)),
+            None,
+        )
+
+    async def draft_retro(self, sprint_id: UUID) -> Proposal:
+        """Draft a markdown sprint retro (shipped / carried over / blockers / changes).
+
+        Facts come from the DB (tasks, work units, analyzed standups inside the
+        sprint window); the LLM only words them. Returns a ``retro_digest``
+        proposal in ``pending_review`` — nothing is sent until a human approves.
+        """
+        sprint = await self.get_sprint(sprint_id)
+        if sprint.status != "completed":
+            raise ValueError(f"Retro needs a completed sprint; {sprint.name} is {sprint.status}.")
+
+        if await self._pending_draft("retro_digest", sprint_id):
+            raise PendingRetroError(f"A retro digest for {sprint.name} is already pending review.")
+
+        tasks = await self.get_sprint_tasks(sprint_id)
+
+        def item(t):
+            return {"item": f"#{t.external_id}" if t.external_id else f"#{t.id[:8]}", "title": t.title}
+
+        shipped = [item(t) for t in tasks if t.status == "done"]
+        carried = [item(t) for t in tasks if t.status != "done"]
+        committed, done, unit = await self.work_units(sprint_id)
+
+        window_lo = datetime.combine(sprint.start_date, time.min, tzinfo=timezone.utc)
+        window_hi = datetime.combine(sprint.end_date, time.max, tzinfo=timezone.utc)
+        rounds = await self.db.execute(
+            select(StandupRound).where(
+                StandupRound.status == "analyzed",
+                StandupRound.created_at.between(window_lo, window_hi),
+            )
+        )
+        standups = [((r.summary or {}).get("summary") or "")[:500] for r in rounds.scalars()]
+
+        markdown = await groq_chat(
+            [
+                {
+                    "role": "system",
+                    "content": "You are an agile coach drafting a sprint retrospective. "
+                    "Return markdown only.",
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Draft a sprint retro for {sprint.name} "
+                        f"({sprint.start_date} to {sprint.end_date}). {done} of {committed} "
+                        f"{unit} done.\n"
+                        f"Shipped items (facts, every bullet must reference its item id):\n"
+                        f"{json.dumps(shipped, ensure_ascii=False)}\n"
+                        f"Carried-over items (facts, every bullet must reference its item id):\n"
+                        f"{json.dumps(carried, ensure_ascii=False)}\n"
+                        f"Standup summaries from the sprint (facts; list blockers that recur "
+                        f"across them, or say none reported):\n"
+                        f"{json.dumps(standups, ensure_ascii=False)}\n"
+                        "Sections, in order: ## Shipped / ## Carried over / ## Recurring blockers / "
+                        "## Suggested changes (2-3 concrete process changes grounded in the "
+                        "standup summaries). Invent nothing."
+                    ),
+                },
+            ],
+            feature="retro_digest",
+        )
+
+        proposal = Proposal(
+            type="retro_digest",
+            state="pending_review",
+            content={"sprint_id": str(sprint_id), "markdown": markdown},
+            reasoning=(
+                f"Retro digest for {sprint.name}: {len(shipped)} shipped, "
+                f"{len(carried)} carried over, {len(standups)} standup(s)."
+            ),
+            confidence="medium",
+            created_by_agent="retro",
         )
         self.db.add(proposal)
         await self.db.flush()
