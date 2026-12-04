@@ -717,6 +717,10 @@ export interface InvestmentProfileResponse {
   sprint_id: string | null;
   sprint_name: string | null;
   total_points: number;
+  // Scope creep (backend defaults them, so older payloads stay valid).
+  unplanned_items: number;
+  unplanned_points: number;
+  unplanned_share: number | null;
 }
 
 export interface InvestmentTrendSprint {

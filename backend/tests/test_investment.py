@@ -56,6 +56,27 @@ def test_no_sprint_is_empty_not_an_error():
     assert out.sprint_id is None and out.sprint_name is None
 
 
+# ---- unplanned work / scope creep (issue #87) ----
+
+def test_unplanned_share_is_percent_of_the_tile_total():
+    out = _investment_response(SPRINT, [("Bug", 130, 50, 6)], unplanned=(3, 28.0))
+    assert (out.unplanned_items, out.unplanned_points, out.unplanned_share) == (3, 28.0, 21.5)
+
+
+def test_unplanned_defaults_to_zero_and_no_sprint_has_no_share():
+    out = _investment_response(SPRINT, [("Bug", 13, 5, 2)])
+    assert (out.unplanned_items, out.unplanned_points, out.unplanned_share) == (0, 0.0, 0.0)
+    assert _investment_response(None, [("Bug", 13, 5, 2)]).unplanned_share is None
+
+
+def test_unplanned_share_never_divides_by_zero_and_ignores_containers():
+    zero = _investment_response(SPRINT, [("Bug", 0, 0, 1)], unplanned=(1, 0.0))
+    assert zero.unplanned_share is None
+    # A 999-pt Epic must not widen the denominator: 10 / 50 = 20 %, not 1 %.
+    epic = _investment_response(SPRINT, [("Epic", 999, 0, 1), ("Bug", 50, 0, 1)], unplanned=(1, 10))
+    assert epic.unplanned_share == 20.0
+
+
 # ---- trend (issue #34) ----
 
 # SQL hands closed sprints back newest-first, like the query orders them.

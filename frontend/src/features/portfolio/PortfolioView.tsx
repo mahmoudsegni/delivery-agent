@@ -196,6 +196,8 @@ export function PortfolioView({ onOpenStream }: PortfolioViewProps) {
 
 // Per-type hues for the investment bar; cycles after six types.
 const TYPE_COLORS = ['var(--accent)', 'var(--purple)', 'var(--orange)', 'var(--success)', 'var(--pink)', 'var(--ink-mute)'];
+// Swarmia's default scope-creep alert: a fifth of the sprint was not planned.
+const UNPLANNED_WARN_PCT = 20;
 
 // Per-sprint drift lines under the share bar: "Bug — 8 → 13 → 21 pts",
 // oldest → newest (active sprint last). A type absent from a sprint reads 0.
@@ -267,6 +269,14 @@ function InvestmentTile() {
               </span>
             ))}
           </div>
+          {data && data.unplanned_items > 0 && data.unplanned_share !== null && (
+            <div
+              title="Work created after the sprint's start date — the scope-creep share Swarmia/LinearB report."
+              style={{ marginTop: 10, fontSize: 12, fontWeight: 600, color: data.unplanned_share >= UNPLANNED_WARN_PCT ? 'var(--amber)' : 'var(--ink-soft)' }}
+            >
+              ⚠ {data.unplanned_share}% unplanned — {data.unplanned_items} item{data.unplanned_items === 1 ? '' : 's'} added after the sprint started
+            </div>
+          )}
           <InvestmentTrendLines />
         </>
       )}

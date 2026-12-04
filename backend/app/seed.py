@@ -15,7 +15,7 @@ Run inside the backend container:
 
 import asyncio
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import delete, func, select
 
@@ -85,6 +85,10 @@ CALENDAR_IDS = {
 # In-progress tasks backdated past the 3-day threshold so the blocker heuristic
 # flags them (drags the Loyalty & Infra stream's confidence down).
 BLOCKER_IDS = {4109}
+# Sprint items the sprint absorbed mid-flight: created N days ago, i.e. after
+# planning (unplanned-work share on the Investment tile). Every other sprint
+# task is backdated to before its sprint started.
+UNPLANNED_IDS = {4116: 2, 4117: 1, 4120: 3, 4115: 2, 4118: 3, 4119: 1}  # days ago
 
 # Features group tasks within a stream (the "what"). feature name -> external_ids.
 MESSAGING_FEATURES = {
@@ -223,12 +227,12 @@ async def seed(if_empty: bool = False) -> None:
         blocker_backdate = datetime.now(timezone.utc) - timedelta(days=5)
         task_by_ext: dict[int, Task] = {}
         for external_id, title, status_, assignee_short, points in TASKS:
+            sprint = None
             if external_id in MESSAGING_IDS:
-                sprint_id = messaging_sprint.id
+                sprint = messaging_sprint
             elif external_id in CALENDAR_IDS:
-                sprint_id = calendar_sprint.id
-            else:
-                sprint_id = None
+                sprint = calendar_sprint
+            sprint_id = sprint.id if sprint else None
             task = Task(
                 title=title,
                 status=status_,
@@ -243,6 +247,16 @@ async def seed(if_empty: bool = False) -> None:
             # Backdate selected in-progress tasks so they count as blockers.
             if external_id in BLOCKER_IDS:
                 task.updated_at = blocker_backdate
+            # Planned three days before the sprint unless the sprint absorbed
+            # the item mid-flight.
+            if sprint is not None:
+                task.created_at = (
+                    datetime.now(timezone.utc) - timedelta(days=UNPLANNED_IDS[external_id])
+                    if external_id in UNPLANNED_IDS
+                    else datetime.combine(
+                        sprint.start_date - timedelta(days=3), time(9, 0), tzinfo=timezone.utc
+                    )
+                )
             session.add(task)
             task_by_ext[external_id] = task
 

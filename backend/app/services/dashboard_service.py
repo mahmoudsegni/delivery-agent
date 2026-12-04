@@ -88,13 +88,16 @@ def _days_since(ts: datetime | None) -> int:
 def _investment_response(
     sprint: Sprint | None,
     raw: Iterable[tuple[str, float | None, float | None, int]],
+    unplanned: tuple[int, float] = (0, 0.0),
 ) -> InvestmentProfileResponse:
     """Shape grouped SQL rows into the investment-split response.
 
     Container types (Feature/Epic/Release) are dropped here rather than in
     SQL so parent items don't double-count their children's points — same
     rule ``detect_blockers`` applies. ``story_points`` is nullable: NULL
-    contributes 0 points but the item still counts.
+    contributes 0 points but the item still counts. ``unplanned`` is
+    (items, points) created after the sprint started; its share uses the
+    container-free total so it matches the tile.
     """
     if sprint is None:
         return InvestmentProfileResponse(
@@ -112,11 +115,15 @@ def _investment_response(
         if t not in CONTAINER_TYPES
     ]
     rows.sort(key=lambda r: r.total_points, reverse=True)
+    total = round(sum(r.total_points for r in rows), 1)
     return InvestmentProfileResponse(
         rows=rows,
         sprint_id=sprint.id,
         sprint_name=sprint.name,
-        total_points=round(sum(r.total_points for r in rows), 1),
+        total_points=total,
+        unplanned_items=int(unplanned[0]),
+        unplanned_points=round(float(unplanned[1]), 1),
+        unplanned_share=round(100 * unplanned[1] / total, 1) if total else None,
     )
 
 
@@ -672,6 +679,7 @@ class DashboardService:
         """
         sprint = await self._resolve_sprint(sprint_id)
         raw: list[tuple[str, float | None, float | None, int]] = []
+        unplanned: tuple[int, float] = (0, 0.0)
         if sprint is not None:
             work_type = func.coalesce(Task.work_item_type, "Unclassified")
             raw = (
@@ -688,7 +696,22 @@ class DashboardService:
                     .group_by(work_type)
                 )
             ).all()
-        return _investment_response(sprint, raw)
+            # ponytail: created_at is "first seen" for synced trackers — right
+            # after the first sync, every task of a live sprint reads as
+            # unplanned. Carry external_created_at in ExternalTask if that
+            # ever matters.
+            unplanned = (
+                await self.db.execute(
+                    select(
+                        func.count(Task.id),
+                        func.coalesce(func.sum(Task.story_points), 0),
+                    ).where(
+                        Task.sprint_id == sprint.id,
+                        func.date(Task.created_at) > sprint.start_date,
+                    )
+                )
+            ).one()
+        return _investment_response(sprint, raw, unplanned)
 
     async def investment_trend(self, sprints: int = 4) -> InvestmentTrendResponse:
         """Story points by work item type over the last N sprints — is the mix

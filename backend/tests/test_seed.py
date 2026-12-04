@@ -67,3 +67,9 @@ def test_plain_run_always_resets(monkeypatch):
     session = _patch_maker(monkeypatch, count=7)
     asyncio.run(seed_mod.seed())
     assert session.executed == WIPES
+
+
+def test_unplanned_demo_items_are_all_in_a_sprint():
+    # The scope-creep chip only counts sprint items, so the demo's mid-flight
+    # items must live in one of the two seeded sprints.
+    assert set(seed_mod.UNPLANNED_IDS) <= seed_mod.MESSAGING_IDS | seed_mod.CALENDAR_IDS

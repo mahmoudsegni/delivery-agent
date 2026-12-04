@@ -209,6 +209,10 @@ class InvestmentProfileResponse(BaseModel):
     sprint_id: str | None
     sprint_name: str | None
     total_points: float
+    # Scope creep: items created after the sprint started.
+    unplanned_items: int = 0
+    unplanned_points: float = 0.0
+    unplanned_share: float | None = None   # percent of total_points, 1 decimal; None when total is 0
 
 
 class InvestmentTrendSprint(BaseModel):
