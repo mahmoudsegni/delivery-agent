@@ -10,6 +10,16 @@ x-backend-env: &backend-env
   DEBUG: "true"
   GROQ_API_KEY: ${GROQ_API_KEY:-}
   GROQ_MODEL: openai/gpt-oss-120b
+  # LLM path: litellm provider + model, deep-agent model, Groq answer budget
+  LLM_PROVIDER: ${LLM_PROVIDER:-litellm}
+  LLM_MODEL: ${LLM_MODEL:-gpt-4}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  AZURE_API_KEY: ${AZURE_API_KEY:-}
+  AZURE_API_BASE: ${AZURE_API_BASE:-}
+  GROQ_MAX_TOKENS: ${GROQ_MAX_TOKENS:-4000}
+  GROQ_REASONING_EFFORT: ${GROQ_REASONING_EFFORT:-low}
+  DEEP_AGENT_MODEL: ${DEEP_AGENT_MODEL:-groq:openai/gpt-oss-120b}
   # Demo mode: replay recorded agent responses (zero API keys needed)
   DEMO_MODE: ${DEMO_MODE:-false}
   # Azure DevOps / TFS work-item sync (values from the repo-root .env)
@@ -25,6 +35,18 @@ x-backend-env: &backend-env
   TFS_SYNC_TYPES: ${TFS_SYNC_TYPES:-}
   TFS_SYNC_INTERVAL: ${TFS_SYNC_INTERVAL:-300}
   TFS_DUMP_DIR: ${TFS_DUMP_DIR:-/dump}
+  # Tracker providers: GitHub Issues / Jira / Linear (README Integrations table)
+  GITHUB_REPO: ${GITHUB_REPO:-}
+  GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+  GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+  JIRA_URL: ${JIRA_URL:-}
+  JIRA_EMAIL: ${JIRA_EMAIL:-}
+  JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
+  JIRA_JQL: ${JIRA_JQL:-ORDER BY updated DESC}
+  JIRA_REVIEW_STATUSES: ${JIRA_REVIEW_STATUSES:-In Review,Review,Code Review}
+  LINEAR_API_KEY: ${LINEAR_API_KEY:-}
+  LINEAR_TEAM_KEY: ${LINEAR_TEAM_KEY:-}
+  LINEAR_REVIEW_STATUSES: ${LINEAR_REVIEW_STATUSES:-In Review,Review,Code Review}
   # Periodic external-task auto-sync. Off by default (the mock provider
   # floods the DB). Set TASK_SYNC_ENABLED=true to schedule the pull.
   TASK_SYNC_ENABLED: ${TASK_SYNC_ENABLED:-false}
@@ -35,6 +57,7 @@ x-backend-env: &backend-env
   # Webex bot (active chat transport)
   WEBEX_BOT_TOKEN: ${WEBEX_BOT_TOKEN:-}
   WEBEX_BOT_EMAIL: ${WEBEX_BOT_EMAIL:-}
+  WEBEX_API_BASE: ${WEBEX_API_BASE:-https://webexapis.com/v1}
   WEBEX_WEBHOOK_SECRET: ${WEBEX_WEBHOOK_SECRET:-}
   # LAN address people open the app at (links in Webex messages)
   APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
@@ -43,11 +66,24 @@ x-backend-env: &backend-env
   WEBEX_LIVE: ${WEBEX_LIVE:-false}
   # Coding agent + Azure Repos (backend constructs the agent + serves repo endpoints)
   CODING_AGENT_PROVIDER: ${CODING_AGENT_PROVIDER:-mock}
+  # Guardrails — the agent's authority is bounded
+  CODING_AGENT_MAX_ITERATIONS: ${CODING_AGENT_MAX_ITERATIONS:-3}
+  CODING_AGENT_COST_CEILING: ${CODING_AGENT_COST_CEILING:-5.0}
+  CODING_AGENT_ALLOWED_DIRS: ${CODING_AGENT_ALLOWED_DIRS:-}
+  CODING_AGENT_MAX_DIFF_LINES: ${CODING_AGENT_MAX_DIFF_LINES:-800}
+  REQUIRE_TESTS: ${REQUIRE_TESTS:-true}
+  CODING_AGENT_CI_POLL_INTERVAL: ${CODING_AGENT_CI_POLL_INTERVAL:-30}
+  CODING_AGENT_MAX_CI_POLLS: ${CODING_AGENT_MAX_CI_POLLS:-40}
+  MOCK_CI_FAIL_FIRST: ${MOCK_CI_FAIL_FIRST:-false}
   AZURE_REPO_PROJECT: ${AZURE_REPO_PROJECT:-}
   AZURE_REPO_ID: ${AZURE_REPO_ID:-}
   AZURE_REPO_DEFAULT_BRANCH: ${AZURE_REPO_DEFAULT_BRANCH:-main}
   AZURE_PIPELINE_ID: ${AZURE_PIPELINE_ID:-}
   CODING_AGENT_KNOWN_REPOS: ${CODING_AGENT_KNOWN_REPOS:-messaging-service,calendar-api,mobile-app}
+  # Claude Code knobs every backend service reads (token/model/workspace stay
+  # on coding-worker)
+  CLAUDE_CODE_MAX_TURNS: ${CLAUDE_CODE_MAX_TURNS:-50}
+  CLAUDE_CODE_KEEP_WORKSPACE: ${CLAUDE_CODE_KEEP_WORKSPACE:-false}
   # Executive layer: brief push target + autopilot env-seeded defaults
   TELEGRAM_BRIEF_CHAT_ID: ${TELEGRAM_BRIEF_CHAT_ID:-}
   WEBEX_BRIEF_TARGETS: ${WEBEX_BRIEF_TARGETS:-}

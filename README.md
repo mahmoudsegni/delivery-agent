@@ -163,6 +163,11 @@ Adding one is implementing 5 async methods + 2 optional ones; `github_task_provi
 (~300 lines) is the reference. All providers honor `PUSH_ENABLED=false` as a hard
 write-refusal at the provider level.
 
+Under compose, provider settings are read from the repo-root `.env` like
+everything else — the shared `x-backend-env` anchor in `docker-compose.yml`
+passes them to every backend service, and `tests/test_env_drift.py` keeps that
+list complete.
+
 ### MCP server
 
 The backend exposes a read-only [Model Context Protocol](https://modelcontextprotocol.io)

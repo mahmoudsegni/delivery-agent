@@ -56,9 +56,6 @@ class Settings(BaseSettings):
     groq_max_tokens: int = 4000
     groq_reasoning_effort: str = "low"
 
-    # Security
-    secret_key: str = "change-me-in-production"
-
     # Optional passcode gate for exposed deployments (issue #8).
     # Empty = open (LAN default). When set, requests need the da_passcode
     # cookie (unlocked at /api/v1/passcode) or an X-Passcode header.
