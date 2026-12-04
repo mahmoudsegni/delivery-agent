@@ -8,6 +8,7 @@ groq_chat choke point).
 """
 
 import asyncio
+import uuid
 
 from app.config import settings
 from app.integrations.demo_llm import demo_completion
@@ -184,6 +185,61 @@ def test_ask_endpoint_503_without_key_when_not_demo():
         with pytest.raises(HTTPException) as exc:
             asyncio.run(ask_delivery_manager(AskRequest(question="what slipped?"), db=None))
         assert exc.value.status_code == 503
+    finally:
+        settings.demo_mode, settings.groq_api_key = was_demo, was_key
+
+
+def test_agent_request_task_replays_in_demo_mode_without_key(monkeypatch):
+    """POST /agent/request -> _process_agent_request must need no key in demo (issue #81)."""
+    from app.models.proposal import Proposal
+    from app.tasks import agent_tasks
+
+    class Result:
+        def __init__(self, obj):
+            self._obj = obj
+
+        def scalar_one_or_none(self):
+            return self._obj
+
+    class Session:
+        def __init__(self, proposal):
+            self.proposal = proposal
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def execute(self, stmt):
+            return Result(self.proposal)
+
+        async def commit(self):
+            pass
+
+        async def rollback(self):
+            pass
+
+    proposal = Proposal(state="draft")
+
+    def fake_session():
+        return Session(proposal)
+
+    async def deep_agent_must_not_run(**kwargs):
+        raise AssertionError("deep agent invoked in demo mode")
+
+    monkeypatch.setattr(agent_tasks, "_create_async_session", fake_session)
+    monkeypatch.setattr("app.agents.deep_agent.invoke_delivery_agent", deep_agent_must_not_run)
+    was_demo, was_key = settings.demo_mode, settings.groq_api_key
+    settings.demo_mode, settings.groq_api_key = True, ""
+    try:
+        out = asyncio.run(
+            agent_tasks._process_agent_request(str(uuid.uuid4()), "echo", {"message": "echo this"})
+        )
+        assert out["status"] == "completed"
+        assert proposal.state == "pending_review"
+        assert proposal.content["content"].strip()
+        assert proposal.created_by_agent == "demo"
     finally:
         settings.demo_mode, settings.groq_api_key = was_demo, was_key
 

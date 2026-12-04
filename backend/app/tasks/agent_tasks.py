@@ -7,7 +7,9 @@ from typing import Any
 from celery import Task
 from sqlalchemy import select
 
+from app.config import settings
 from app.models.proposal import Proposal
+from app.services.groq_client import groq_chat
 from app.tasks.celery_app import celery_app
 from app.tasks.db import create_task_session as _create_async_session
 
@@ -60,12 +62,25 @@ async def _process_agent_request(
                 else:
                     message = f"Process this {request_type} request with the provided context."
 
-            # Invoke Deep Agent
-            agent_result = await invoke_delivery_agent(
-                agent_type=request_type,
-                message=message,
-                context=payload.get("context"),
-            )
+            if settings.demo_mode:
+                # Replay a recorded answer through the same choke point as
+                # /analyze (groq_chat -> demo_completion) instead of the deep
+                # agent, so demo mode needs no API key on this path either.
+                content = await groq_chat(
+                    [{"role": "user", "content": message}], feature="agent_request"
+                )
+                agent_result = {
+                    "content": content,
+                    "reasoning": "Recorded demo response (DEMO_MODE)",
+                    "confidence": "medium",
+                    "agent": "demo",
+                }
+            else:
+                agent_result = await invoke_delivery_agent(
+                    agent_type=request_type,
+                    message=message,
+                    context=payload.get("context"),
+                )
 
             # Update proposal with result
             proposal.state = "pending_review"
