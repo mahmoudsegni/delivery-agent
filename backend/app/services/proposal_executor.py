@@ -7,6 +7,8 @@ Azure DevOps is read-only for this deployment (PUSH_ENABLED=false), so
   the suggested action and a link — the escalation actually reaches a person.
 - sprint_planning: produces the ready-to-apply checklist (one ADO link per
   item) so applying the plan in ADO is a click-through, not a re-typing job.
+- retro_digest: saves the approved markdown to Sprint.retrospective_notes
+  (the caller's commit makes it durable — nothing is committed here).
 
 Every outcome (sent / skipped / failed, per person) lands in
 ``execution_result`` so the audit trail shows exactly what happened.
@@ -17,6 +19,10 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.integrations.webex_client import (
@@ -26,6 +32,7 @@ from app.integrations.webex_client import (
     can_deliver,
 )
 from app.models.proposal import Proposal
+from app.models.sprint import Sprint
 
 logger = logging.getLogger(__name__)
 
@@ -92,12 +99,29 @@ def _sprint_checklist(proposal: Proposal) -> dict[str, Any]:
     }
 
 
-async def execute(proposal: Proposal, approver: str) -> None:
+async def _save_retro(proposal: Proposal, db: AsyncSession | None) -> dict[str, Any]:
+    content = proposal.content or {}
+    sprint_id = UUID(content.get("sprint_id"))
+    markdown = content.get("markdown") or ""
+    if db is None:
+        return {"action": "save_retro", "saved": False, "note": "no session"}
+    sprint = (await db.execute(select(Sprint).where(Sprint.id == sprint_id))).scalar_one_or_none()
+    if sprint is None:
+        return {"action": "save_retro", "saved": False, "note": "sprint not found"}
+    sprint.retrospective_notes = markdown
+    return {"action": "save_retro", "saved": True, "sprint_id": str(sprint_id), "chars": len(markdown)}
+
+
+async def execute(proposal: Proposal, approver: str, db: AsyncSession | None = None) -> None:
     """Run the side effect for an approved proposal. Never raises."""
     try:
         if proposal.type == "blocker_detection":
             result = await _notify_blocker_owners(proposal, approver)
             if result.get("sent"):
+                proposal.state = "executed"
+        elif proposal.type == "retro_digest":
+            result = await _save_retro(proposal, db)
+            if result.get("saved"):
                 proposal.state = "executed"
         elif proposal.type == "sprint_planning":
             result = _sprint_checklist(proposal)

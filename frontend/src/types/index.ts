@@ -607,6 +607,7 @@ export interface SprintDashboard {
   sprint_id: string;
   name: string;
   goal: string | null;
+  retrospective_notes: string | null;
   start_date: string;
   end_date: string;
   status: string;

@@ -16,6 +16,7 @@ from app.main import app
 from app.models.proposal import Proposal
 from app.models.standup import StandupRound
 from app.models.task import Task
+from app.services.proposal_executor import execute
 from test_release_notes import (
     MARKDOWN,
     SPRINT_ID,
@@ -144,3 +145,41 @@ def test_demo_mode_replays_markdown_retro():
     assert out.lstrip().startswith("## Sprint 2403")
     assert "## Recurring blockers" in out and "#4105" in out
     assert not out.lstrip().startswith("{")  # markdown, never JSON
+
+
+def retro_proposal(markdown=MARKDOWN):
+    return Proposal(
+        type="retro_digest", state="approved",
+        content={"sprint_id": SPRINT_ID, "markdown": markdown},
+    )
+
+
+async def test_approve_writes_retro_to_sprint():
+    p = retro_proposal()
+    sprint = make_sprint()
+    db = FakeDB([FakeResult(sprint)])
+    await execute(p, "mahmoud", db)
+    assert sprint.retrospective_notes == MARKDOWN
+    assert p.state == "executed"
+    assert p.execution_result["action"] == "save_retro"
+    assert p.execution_result["saved"] is True
+
+
+async def test_retro_skips_without_session_or_sprint():
+    p = retro_proposal()
+    await execute(p, "mahmoud", None)
+    assert p.execution_result["saved"] is False
+    assert p.state == "approved"
+
+    p = retro_proposal()
+    await execute(p, "mahmoud", FakeDB([FakeResult(None)]))
+    assert p.execution_result["saved"] is False
+    assert "not found" in p.execution_result["note"]
+    assert p.state == "approved"
+
+
+async def test_edited_markdown_is_what_lands():
+    p = retro_proposal(markdown="## Edited by Sarah")
+    sprint = make_sprint()
+    await execute(p, "sarah", FakeDB([FakeResult(sprint)]))
+    assert sprint.retrospective_notes == "## Edited by Sarah"

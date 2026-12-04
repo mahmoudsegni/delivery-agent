@@ -386,8 +386,8 @@ async def approve_proposal(
             **(proposal.execution_result or {}), "approval_reason": request.reason,
         }
 
-    # Approval does something: notify blocker owners / produce the ADO checklist.
-    await proposal_executor.execute(proposal, proposal.reviewed_by)
+    # Approval does something: notify blocker owners / produce the ADO checklist / save the retro.
+    await proposal_executor.execute(proposal, proposal.reviewed_by, db)
 
     await db.commit()
     await db.refresh(proposal)

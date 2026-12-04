@@ -9,6 +9,7 @@ import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
 import { Formula, Kpi } from '../../ui/Kpi';
+import { Markdown } from '../../ui/Markdown';
 
 /** Same bands as CommandCenter and StreamView — one health scale everywhere. */
 const scoreColor = (v: number) =>
@@ -161,6 +162,7 @@ export function SprintDashboard({ sprintId, onSelectSprint }: Props) {
 
       <div className="content">
         {dash.goal && <p className="dash-intro">{dash.goal}</p>}
+        {dash.retrospective_notes && <div className="card"><Markdown text={dash.retrospective_notes} /></div>}
 
         <div className="sprint-picker">
           <span className="chip">
