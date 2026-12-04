@@ -15,9 +15,11 @@ authors = [
 
 dependencies = [
     # Web framework
-    # <0.165: 0.165.x adds a telemetry module whose get_logger() call breaks every
-    # ASGI request against opentelemetry-api 1.46+. Lift when FastAPI fixes it.
-    "fastapi[all]>=0.109.0,<0.165",
+    "fastapi[all]>=0.109.0",
+    # <1.46: 1.46.0 made get_logger(name, version, provider) a TypeError, which
+    # FastAPI's telemetry wrapper hits on every ASGI request (36 TestClient tests
+    # go red). Transitive via fastapi[all]; lift once FastAPI adapts the call.
+    "opentelemetry-api>=1.44,<1.46",
     "uvicorn[standard]>=0.27.0",
 
     # Database
