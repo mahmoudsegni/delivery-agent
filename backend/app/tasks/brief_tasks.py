@@ -1,10 +1,10 @@
-"""Celery tasks for the morning brief: scheduled generation + Webex push.
+"""Celery tasks for the morning brief: scheduled generation + Webex/Telegram push.
 
 Same pattern as the standup/confidence tasks — sync Celery task →
 ``asyncio.run(_worker())`` → per-task ``create_task_session()``. Both tasks run
-on the ``default`` queue, i.e. the main worker (which has the GROQ and WEBEX
-env). ``generate`` is idempotent per date, so an autoretry after a failed push
-re-sends the same brief instead of writing a second one.
+on the ``default`` queue, i.e. the main worker (which has the GROQ, WEBEX and
+TELEGRAM env). ``generate`` is idempotent per date, so an autoretry after a
+failed push re-sends the same brief instead of writing a second one.
 """
 
 import asyncio
@@ -13,6 +13,7 @@ import logging
 from celery import Task
 
 from app.config import settings
+from app.integrations.telegram_client import TelegramClient
 from app.integrations.webex_client import WebexClient
 from app.models.brief import Brief
 from app.services.brief_service import BriefService
@@ -22,20 +23,45 @@ from app.tasks.db import create_task_session
 logger = logging.getLogger(__name__)
 
 
-def _brief_targets() -> list[str]:
-    """Configured brief recipients: room ids and/or person emails."""
+def _webex_targets() -> list[str]:
+    """Configured Webex brief recipients: room ids and/or person emails."""
     return [t.strip() for t in settings.webex_brief_targets.split(",") if t.strip()]
 
 
+def _telegram_targets() -> list[str]:
+    """Configured Telegram brief chats: the id from /start, or -100… group/channel ids."""
+    return [t.strip() for t in settings.telegram_brief_chat_id.split(",") if t.strip()]
+
+
 async def _push_text(text: str) -> dict:
-    """Send the brief to every configured target; graceful skip when unset."""
-    targets = _brief_targets()
-    if not settings.webex_bot_token or not targets:
-        return {"pushed": 0, "skipped": "webex not configured"}
-    client = WebexClient(settings.webex_bot_token, base_url=settings.webex_api_base)
-    for target in targets:
-        await client.send(target, text)
-    return {"pushed": len(targets)}
+    """Send the brief over every configured transport; graceful skip when none.
+
+    Webex stays fail-loud (a raise triggers the task's autoretry) and goes first,
+    so a Webex failure never leaves Telegram double-sent on retry. Telegram is
+    fail-soft: a failure after a Webex success must not raise, or the autoretry
+    would re-send to Webex — log and record it instead.
+    """
+    webex_targets = _webex_targets() if settings.webex_bot_token else []
+    telegram_targets = _telegram_targets() if settings.telegram_bot_token else []
+    if not webex_targets and not telegram_targets:
+        return {"pushed": 0, "skipped": "no brief target configured"}
+    counts = {"telegram": 0, "webex": 0}
+    failed: list[str] = []
+    if webex_targets:
+        webex = WebexClient(settings.webex_bot_token, base_url=settings.webex_api_base)
+        for target in webex_targets:
+            await webex.send(target, text)
+            counts["webex"] += 1
+    if telegram_targets:
+        telegram = TelegramClient(settings.telegram_bot_token)
+        for chat_id in telegram_targets:
+            try:
+                await telegram.send_message(chat_id, text)
+                counts["telegram"] += 1
+            except Exception as exc:  # ponytail: a half-sent brief is not retried per transport — add per-target tracking if pushes start failing in bursts
+                logger.warning("Brief push to Telegram chat %s failed: %s", chat_id, exc)
+                failed.append(f"telegram: {chat_id}: {exc}")
+    return {"pushed": counts["telegram"] + counts["webex"], **counts, "failed": failed}
 
 
 async def _generate_and_push() -> dict:
@@ -62,7 +88,7 @@ async def _push_brief(brief_id: str) -> dict:
     bind=True, max_retries=2, autoretry_for=(Exception,), retry_backoff=True
 )
 def generate_morning_brief(self: Task) -> dict:
-    """Beat-triggered: generate today's brief and push it to Webex inline."""
+    """Beat-triggered: generate today's brief and push it to Webex/Telegram inline."""
     logger.info("Generating morning brief")
     return asyncio.run(_generate_and_push())
 
@@ -72,5 +98,5 @@ def generate_morning_brief(self: Task) -> dict:
 )
 def push_brief_to_chat(self: Task, brief_id: str) -> dict:
     """Push an already-generated brief (the synchronous /briefs/generate path)."""
-    logger.info("Pushing brief %s to Webex", brief_id)
+    logger.info("Pushing brief %s to Webex/Telegram", brief_id)
     return asyncio.run(_push_brief(brief_id))
