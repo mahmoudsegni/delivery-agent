@@ -20,6 +20,7 @@ from app.models.brief import Brief
 from app.models.proposal import Proposal
 from app.models.standup import StandupRound
 from app.services.confidence_service import ConfidenceService
+from app.services.dashboard_service import DashboardService
 from app.services.groq_client import groq_json
 from app.services.stream_service import StreamService
 from app.services.workforce_stats_service import WorkforceStatsService
@@ -66,6 +67,14 @@ class BriefService:
         )
         return {row[0]: int(row[1]) for row in result.all()}
 
+    async def _scope_creep(self) -> dict[str, Any]:
+        inv = await DashboardService(self.db).investment_profile()
+        return {  # share is None with no active sprint or no points
+            "sprint": inv.sprint_name,
+            "unplanned_items": inv.unplanned_items,
+            "unplanned_share": inv.unplanned_share,
+        }
+
     async def assemble_snapshot(self) -> dict[str, Any]:
         """Live delivery data the brief is written from (and nothing else)."""
         tools = DatabaseTools(self.db)
@@ -87,6 +96,7 @@ class BriefService:
             "ai_workforce": await WorkforceStatsService(self.db).get_stats(),
             "latest_standup": await self._latest_standup_summary(),
             "pending_proposals": await self._pending_proposal_counts(),
+            "scope_creep": await self._scope_creep(),
         }
 
     # ------------------------------------------------------------------
@@ -103,7 +113,7 @@ class BriefService:
             '  "headline": "one-sentence executive headline",\n'
             '  "shipped": ["work completed in the last day"],\n'
             '  "ai_delivered": ["what the AI workforce shipped or has in flight"],\n'
-            '  "risks": ["risk or declining-health statement"],\n'
+            '  "risks": ["risk or declining-health statement (scope_creep.unplanned_share at or above 20 is one)"],\n'
             '  "needs_decision": ["decision waiting on the executive"],\n'
             '  "numbers": {"short label": "value"},\n'
             '  "narrative": "3-5 sentence plain-text executive narrative"\n'

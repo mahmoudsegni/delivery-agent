@@ -176,6 +176,7 @@ _BRIEF = [
             "Sprint 2403 completion": "68%",
             "Blocked items": "2",
             "AI tasks shipped (7d)": "3",
+            "Unplanned work": "21.5%",
         },
         "narrative": (
             "Sprint 2403 is on track for the Storefront release train: the order-status journeys "

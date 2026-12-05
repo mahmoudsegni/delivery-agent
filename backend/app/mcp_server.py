@@ -45,7 +45,8 @@ async def delivery_snapshot() -> str:
     """Everything the morning brief is written from, in one JSON blob:
     stream health, portfolio confidence + 7-day trend, active sprint,
     what shipped in the last day, AI-workforce stats, latest standup
-    summary, and pending proposal counts."""
+    summary, pending proposal counts, and scope creep (share of the active
+    sprint's points added after it started)."""
     async with async_session_maker() as db:
         return json.dumps(await BriefService(db).assemble_snapshot(), default=str)
 
