@@ -33,9 +33,11 @@ def _telegram_targets() -> list[str]:
     return [t.strip() for t in settings.telegram_brief_chat_id.split(",") if t.strip()]
 
 
-async def _push_text(text: str) -> dict:
+async def _push_text(text: str, telegram_text: str) -> dict:
     """Send the brief over every configured transport; graceful skip when none.
 
+    Webex gets ``text`` (markdown), Telegram gets ``telegram_text`` (plain,
+    ``BriefService.to_telegram_text``).
     Webex stays fail-loud (a raise triggers the task's autoretry) and goes first,
     so a Webex failure never leaves Telegram double-sent on retry. Telegram is
     fail-soft: a failure after a Webex success must not raise, or the autoretry
@@ -56,7 +58,7 @@ async def _push_text(text: str) -> dict:
         telegram = TelegramClient(settings.telegram_bot_token)
         for chat_id in telegram_targets:
             try:
-                await telegram.send_message(chat_id, text)
+                await telegram.send_message(chat_id, telegram_text)
                 counts["telegram"] += 1
             except Exception as exc:  # ponytail: a half-sent brief is not retried per transport — add per-target tracking if pushes start failing in bursts
                 logger.warning("Brief push to Telegram chat %s failed: %s", chat_id, exc)
@@ -69,8 +71,8 @@ async def _generate_and_push() -> dict:
         brief = await BriefService(session).generate()
         await session.commit()
         brief_id = brief.id
-        text = BriefService.to_webex_markdown(brief)
-    push = await _push_text(text)
+        texts = (BriefService.to_webex_markdown(brief), BriefService.to_telegram_text(brief))
+    push = await _push_text(*texts)
     return {"brief_id": brief_id, **push}
 
 
@@ -79,8 +81,8 @@ async def _push_brief(brief_id: str) -> dict:
         brief = await session.get(Brief, brief_id)
         if brief is None:
             return {"brief_id": brief_id, "error": "brief not found"}
-        text = BriefService.to_webex_markdown(brief)
-    push = await _push_text(text)
+        texts = (BriefService.to_webex_markdown(brief), BriefService.to_telegram_text(brief))
+    push = await _push_text(*texts)
     return {"brief_id": brief_id, **push}
 
 

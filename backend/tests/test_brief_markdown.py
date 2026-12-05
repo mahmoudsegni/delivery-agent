@@ -40,6 +40,14 @@ def test_to_markdown_shape():
     assert "Risks" not in md  # empty sections are skipped
 
 
+def test_to_telegram_text_is_plain():
+    tg = BriefService.to_telegram_text(make_brief())
+    assert tg.startswith("☀️ Morning brief — 2026-11-15")
+    assert "**" not in tg
+    assert "Shipped:" in tg and "• Payment retry job" in tg
+    assert "- Payment retry job" not in tg
+
+
 def test_to_markdown_survives_empty_content():
     brief = Brief(brief_date=date(2026, 11, 15), headline="", content={})
     md = BriefService.to_markdown(brief)
