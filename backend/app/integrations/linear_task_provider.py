@@ -79,7 +79,7 @@ _OUR_PRIORITY_TO_LINEAR: dict[str, int] = {
 # One node shape, shared by the list query, the single-issue lookup and the
 # mutation return values so the mapper never sees two formats.
 _NODE_FIELDS = """
-  id identifier title description priority updatedAt estimate
+  id identifier title description priority createdAt updatedAt estimate
   state { name type }
   assignee { id name }
   team { id key }
@@ -267,6 +267,7 @@ class LinearTaskProvider(TaskProvider):
             external_state=(node.get("state") or {}).get("name"),
             state_changed_at=None,  # history needs a second query; not worth it
             external_changed_at=_parse_iso(node.get("updatedAt")),
+            external_created_at=_parse_iso(node.get("createdAt")),
             tags=",".join(lab["name"] for lab in (node.get("labels") or {}).get("nodes") or [])
             or None,
         )

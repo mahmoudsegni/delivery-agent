@@ -179,6 +179,7 @@ class GitHubTaskProvider(TaskProvider):
             external_state=issue["state"],
             state_changed_at=_parse_iso(issue.get("closed_at") or issue.get("updated_at")),
             external_changed_at=_parse_iso(issue.get("updated_at")),
+            external_created_at=_parse_iso(issue.get("created_at")),
             tags=",".join(labels) or None,
         )
 

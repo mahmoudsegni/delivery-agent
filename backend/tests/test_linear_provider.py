@@ -13,6 +13,7 @@ import json
 import pytest
 
 from app.integrations.linear_task_provider import (
+    _NODE_FIELDS,
     DEFAULT_REVIEW_STATUSES,
     LinearTaskProvider,
     _pick_state,
@@ -30,6 +31,7 @@ def node(**over):
         "description": None,
         "priority": 3,
         "updatedAt": "2026-11-16T09:00:00.000Z",
+        "createdAt": "2026-11-01T08:00:00.000Z",
         "estimate": None,
         "state": {"name": "Todo", "type": "unstarted"},
         "assignee": None,
@@ -96,6 +98,9 @@ def test_identifier_team_and_tags():
     assert t.area_path is None and t.estimated_hours is None
     assert t.external_state == "Todo"
     assert t.external_changed_at is not None and t.external_changed_at.year == 2026
+    assert t.external_created_at is not None and t.external_created_at.month == 11
+    # The query and the mapper must move together or Linear returns nulls.
+    assert "createdAt" in _NODE_FIELDS
 
 
 def test_api_key_required():

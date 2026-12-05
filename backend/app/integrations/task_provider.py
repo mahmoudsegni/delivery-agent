@@ -52,6 +52,8 @@ class ExternalTask(BaseModel):
     external_state: str | None = None       # e.g. "On Hold"
     state_changed_at: datetime | None = None
     external_changed_at: datetime | None = None
+    # Tracker's real creation date; Task.created_at is "first seen" for synced rows.
+    external_created_at: datetime | None = None
     tags: str | None = None
     hold_reason: str | None = None
 

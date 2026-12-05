@@ -249,6 +249,7 @@ class JiraTaskProvider(TaskProvider):
             external_state=(fields.get("status") or {}).get("name"),
             state_changed_at=None,  # changelog isn't in the search payload
             external_changed_at=_parse_iso(fields.get("updated")),
+            external_created_at=_parse_iso(fields.get("created")),
             tags=",".join(fields.get("labels") or []) or None,
         )
 

@@ -86,6 +86,10 @@ class Task(Base, BaseMixin):
     external_changed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Tracker's real creation date; created_at is "first seen" for synced rows.
+    external_created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     tags: Mapped[str | None] = mapped_column(String(500), nullable=True)
     hold_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     priority_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

@@ -35,6 +35,7 @@ def issue(**over):
             "fixVersions": [],
             "labels": [],
             "updated": "2026-11-15T09:00:00.000+0000",
+            "created": "2026-11-01T08:00:00.000+0000",
         },
     }
     base["fields"].update(over.pop("fields", {}))
@@ -117,6 +118,7 @@ def test_key_and_project_and_type():
     assert t.area_path is None and t.story_points is None and t.estimated_hours is None
     assert t.external_state == "To Do"
     assert t.external_changed_at is not None and t.external_changed_at.year == 2026
+    assert t.external_created_at is not None and t.external_created_at.month == 11
 
 
 def test_labels_join_to_tags():

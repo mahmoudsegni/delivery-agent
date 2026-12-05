@@ -303,6 +303,7 @@ class TaskService:
                     external_state=ext.external_state,
                     state_changed_at=ext.state_changed_at,
                     external_changed_at=ext.external_changed_at,
+                    external_created_at=ext.external_created_at,
                     tags=ext.tags,
                     hold_reason=ext.hold_reason,
                     sprint_id=sprint_ids.get(ext.sprint_name or ""),
@@ -331,6 +332,7 @@ class TaskService:
                 ("external_state", ext.external_state),
                 ("state_changed_at", ext.state_changed_at),
                 ("external_changed_at", ext.external_changed_at),
+                ("external_created_at", ext.external_created_at),
                 ("tags", ext.tags),
                 ("hold_reason", ext.hold_reason),
             ):

@@ -134,12 +134,13 @@ F_ITERATION = "System.IterationPath"
 # live batch API for a field a server doesn't define fails the whole request.
 F_STATE_CHANGED = "Microsoft.VSTS.Common.StateChangeDate"
 F_CHANGED = "System.ChangedDate"
+F_CREATED = "System.CreatedDate"
 F_TAGS = "System.Tags"
 F_WHY_ON_HOLD = "Custom.WhyOnHold"
 FETCH_FIELDS = [
     F_TITLE, F_DESCRIPTION, F_STATE, F_PRIORITY, F_ASSIGNED, F_POINTS, F_ACCEPTANCE,
     F_EFFORT, F_ESTIMATE, F_REPRO, F_TYPE, F_AREA, F_ITERATION,
-    F_STATE_CHANGED, F_CHANGED, F_TAGS,
+    F_STATE_CHANGED, F_CHANGED, F_CREATED, F_TAGS,
 ]
 
 # Work item types that carry the Acceptance Criteria field. Writing a field the
@@ -329,6 +330,7 @@ class TFSTaskProvider(TaskProvider):
             external_state=(fields.get(F_STATE) or None),
             state_changed_at=_iso_datetime(fields.get(F_STATE_CHANGED)),
             external_changed_at=_iso_datetime(fields.get(F_CHANGED)),
+            external_created_at=_iso_datetime(fields.get(F_CREATED)),
             tags=(fields.get(F_TAGS) or None) and str(fields.get(F_TAGS))[:500],
             hold_reason=_plain_text(fields.get(F_WHY_ON_HOLD)),
         )

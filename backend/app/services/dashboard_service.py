@@ -697,10 +697,8 @@ class DashboardService:
                     .group_by(work_type)
                 )
             ).all()
-            # ponytail: created_at is "first seen" for synced trackers — right
-            # after the first sync, every task of a live sprint reads as
-            # unplanned. Carry external_created_at in ExternalTask if that
-            # ever matters.
+            # Tracker's created date, not our "first seen": a fresh import of a
+            # live sprint must not read as 100 % unplanned.
             unplanned = (
                 await self.db.execute(
                     select(
@@ -708,7 +706,8 @@ class DashboardService:
                         func.coalesce(func.sum(Task.story_points), 0),
                     ).where(
                         Task.sprint_id == sprint.id,
-                        func.date(Task.created_at) > sprint.start_date,
+                        func.date(func.coalesce(Task.external_created_at, Task.created_at))
+                        > sprint.start_date,
                     )
                 )
             ).one()

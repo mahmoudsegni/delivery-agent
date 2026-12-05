@@ -23,6 +23,7 @@ def issue(**over):
         "assignees": [],
         "milestone": None,
         "updated_at": "2026-11-15T09:00:00Z",
+        "created_at": "2026-11-01T08:00:00Z",
         "closed_at": None,
     }
     base.update(over)
@@ -113,3 +114,11 @@ def test_read_only_refuses_writes():
     # The guard is sync on purpose: every write path hits it before any I/O.
     with pytest.raises(ReadOnlyProviderError):
         ro._check_writable()
+
+
+def test_created_at_is_carried():
+    # The tracker's real date, not our "first seen" — the unplanned-work
+    # share depends on it.
+    t = P._map_issue(issue())
+    assert t.external_created_at.year == 2026 and t.external_created_at.month == 11
+    assert P._map_issue(issue(created_at=None)).external_created_at is None
