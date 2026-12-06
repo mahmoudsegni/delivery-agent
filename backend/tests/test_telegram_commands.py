@@ -5,9 +5,10 @@ and the two DB touches (``member_for_chat`` / ``BriefService.latest``) are
 stubbed at class level. Rendering runs for real on an in-memory Brief.
 """
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 
+from app.api.v1.exec import DecisionItem
 from app.config import settings
 from app.integrations import standup_state
 from app.integrations import telegram_bot
@@ -985,3 +986,90 @@ async def test_flow_stage_waits_empty_no_line(monkeypatch):
 async def test_help_lists_flow(monkeypatch):
     client, _ = await _run(monkeypatch, "/help")
     assert "/flow" in client.sent[0][1]
+
+
+# ------------------------------------------------------------------
+# /decisions (issue #99)
+# ------------------------------------------------------------------
+
+_NOW = datetime(2026, 12, 6, 12, tzinfo=timezone.utc)
+
+
+def _decision(
+    i, *, type="coding_pr", state="pending_review", escalated=False, hours=3, summary=None
+) -> DecisionItem:
+    return DecisionItem(
+        id=str(i),
+        type=type,
+        state=state,
+        scope="project",
+        escalated=escalated,
+        summary=summary or f"Review the AI pull request for 'Task {i}'",
+        created_at=(_NOW - timedelta(hours=hours)).replace(tzinfo=None),  # naive = UTC
+    )
+
+
+def test_decisions_empty_queue():
+    assert telegram_bot._render_decisions([], "", _NOW) == "Nothing waiting on you 🎉"
+
+
+def test_decisions_rows_keep_order_with_escalation_flag_and_age():
+    items = [_decision(1, type="stale_blocker", escalated=True), _decision(2, hours=48)]
+    reply = telegram_bot._render_decisions(items, "", _NOW)
+    assert reply.split("\n") == [
+        "📥 2 waiting on you",
+        "⚠️ Stuck Review the AI pull request for 'Task 1' · 3h",
+        "PR Review the AI pull request for 'Task 2' · 2d",
+    ]
+
+
+def test_decisions_counts_only_pending_and_caps_rows():
+    items = [_decision(i) for i in range(10)]
+    reply = telegram_bot._render_decisions(items, "http://192.168.1.20:3002", _NOW)
+    lines = reply.split("\n")
+    assert lines[0] == "📥 10 waiting on you"
+    assert lines[-2] == "+2 more"
+    assert lines[-1] == "→ http://192.168.1.20:3002 — decide on the Proposals page"
+    assert len(lines) == 11  # header + 8 rows + "+2 more" + footer
+    assert "Task 8" not in reply and "Task 9" not in reply
+
+
+def test_decisions_header_counts_only_pending():
+    reply = telegram_bot._render_decisions(
+        [_decision(1), _decision(2, state="approved")], "", _NOW
+    )
+    assert reply.split("\n")[0] == "📥 1 waiting on you"
+    assert "+0 more" not in reply
+
+
+def test_decisions_unknown_type_falls_back_and_truncates_summary():
+    reply = telegram_bot._render_decisions(
+        [_decision(0, type="mystery_thing", summary="L" * 300)], "", _NOW
+    )
+    assert "mystery thing L" in reply
+    assert "L" * 120 in reply and "L" * 121 not in reply
+
+
+async def test_decisions_route_renders_queue(monkeypatch):
+    async def _items(session):
+        return [_decision(1), _decision(2)]
+
+    monkeypatch.setattr(telegram_bot, "decision_items", _items)
+    monkeypatch.setattr(settings, "app_public_url", "")
+    client, recorded = await _run(monkeypatch, "/decisions")
+    assert not recorded
+    assert client.sent[0][1].startswith("📥 2 waiting")
+
+
+async def test_decisions_unlinked_chat(monkeypatch):
+    async def _forbidden(session):
+        raise AssertionError("unlinked chats must not read the queue")
+
+    monkeypatch.setattr(telegram_bot, "decision_items", _forbidden)
+    client, _ = await _run(monkeypatch, "/decisions", member=False)
+    assert "/start <code>" in client.sent[0][1]
+
+
+async def test_help_lists_decisions(monkeypatch):
+    client, _ = await _run(monkeypatch, "/help")
+    assert "/decisions" in client.sent[0][1]

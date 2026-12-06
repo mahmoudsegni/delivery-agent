@@ -125,9 +125,11 @@ async def export_decisions_csv(db: AsyncSession = Depends(get_db)) -> Response:
     )
 
 
-@router.get("/decisions", response_model=list[DecisionItem])
-async def list_decisions(db: AsyncSession = Depends(get_db)) -> list[DecisionItem]:
-    """The unified executive decision queue (see module docstring for the set)."""
+async def decision_items(db: AsyncSession) -> list[DecisionItem]:
+    """The unified executive decision queue (see module docstring for the set).
+
+    Shared read: the REST route below and the Telegram ``/decisions`` command.
+    """
     pending = (
         (await db.execute(select(Proposal).where(Proposal.state == "pending_review")))
         .scalars()
@@ -213,3 +215,8 @@ async def list_decisions(db: AsyncSession = Depends(get_db)) -> list[DecisionIte
         )
     )
     return items
+
+
+@router.get("/decisions", response_model=list[DecisionItem])
+async def list_decisions(db: AsyncSession = Depends(get_db)) -> list[DecisionItem]:
+    return await decision_items(db)

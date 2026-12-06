@@ -13,6 +13,7 @@ Responsibilities:
 - ``/team``          -> per-member capacity vs assigned hours for the active sprint (linked chats only).
 - ``/flow``          -> cycle time, throughput, aging WIP for the last 30 days (linked chats only).
 - ``/usage``         -> LLM token spend for the last 7 days, from the ledger (linked chats only).
+- ``/decisions``     -> what's waiting on you: the Command Center decision queue (linked chats only).
 - ``/skip [reason]`` -> mark yourself out of the open standup round (no nudges, not missing).
 - ``/help``          -> list commands.
 - plain text          -> answer to the current standup question.
@@ -28,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from app.api.v1.dashboard import summarize_usage
+from app.api.v1.exec import DecisionItem, _utc, decision_items
 from app.config import settings
 from app.integrations import standup_state
 from app.integrations.telegram_client import TelegramClient
@@ -62,6 +64,7 @@ _HELP_TEXT = (
     "/flow — cycle time, throughput, aging WIP (no LLM needed)\n"
     "/groom — backlog hygiene: stale, unestimated, unassigned (no LLM needed)\n"
     "/usage — LLM spend, last 7 days\n"
+    "/decisions — what's waiting on you: pending approvals, escalations first\n"
     "/skip <reason> — mark yourself out of today's standup\n"
     "/ask <question> — free-text Q&A over the live snapshot (remembers the last few turns)\n"
     "/reset — clear /ask conversation memory\n"
@@ -236,6 +239,43 @@ def _render_flow(payload: dict) -> str:
     return "\n".join(lines)[:4000]
 
 
+_DECISION_CAP = 8
+_TYPE_LABEL = {
+    "coding_pr": "PR",
+    "autopilot_dispatch": "Agent work",
+    "stale_blocker": "Stuck",
+    "scope_cut": "Scope cut",
+    "retro_digest": "Retro",
+    "release_notes": "Release notes",
+    "standup": "Standup",
+    "sprint_planning": "Sprint plan",
+    "blocker_detection": "Blockers",
+    "release_management": "Release",
+}
+
+
+def _render_decisions(items: list[DecisionItem], base_url: str, now: datetime) -> str:
+    """Header counts pending_review; rows keep input order (escalations first)."""
+    if not items:
+        return "Nothing waiting on you 🎉"
+    pending = sum(1 for d in items if d.state == "pending_review")
+    lines = [f"📥 {pending} waiting on you"]
+    for d in items[:_DECISION_CAP]:
+        age = ""
+        if d.created_at:
+            hours = max(0, int((now - _utc(d.created_at)).total_seconds() // 3600))
+            age = f" · {hours // 24}d" if hours >= 24 else f" · {hours}h"
+        lines.append(
+            f"{'⚠️ ' if d.escalated else ''}"
+            f"{_TYPE_LABEL.get(d.type, d.type.replace('_', ' '))} {d.summary[:120]}{age}"
+        )
+    if len(items) > _DECISION_CAP:
+        lines.append(f"+{len(items) - _DECISION_CAP} more")
+    if base_url:
+        lines.append(f"→ {base_url} — decide on the Proposals page")
+    return "\n".join(lines)[:4000]
+
+
 def _render_forecast(sprint: Sprint, payload: dict) -> str:
     """One compact block from the forecast payload (see forecast_service)."""
     if payload.get("done"):
@@ -371,6 +411,15 @@ async def handle_update(update: dict, client: TelegramClient) -> None:
                     reply = _LINK_HINT
                 else:
                     reply = _render_usage(await _fetch_llm_usage(session))
+            elif command == "/decisions":
+                if await service.member_for_chat(chat_id) is None:
+                    reply = _LINK_HINT
+                else:
+                    reply = _render_decisions(
+                        await decision_items(session),
+                        settings.app_public_url,
+                        datetime.now(timezone.utc),
+                    )
             elif command == "/skip":
                 if await service.member_for_chat(chat_id) is None:
                     reply = _LINK_HINT
