@@ -11,12 +11,12 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.tools import DatabaseTools
-from app.models.proposal import Proposal
 from app.models.standup import StandupRound
+from app.services.brief_service import BriefService
 from app.services.confidence_service import ConfidenceService
 from app.services.groq_client import groq_chat
 from app.services.stream_service import StreamService
@@ -47,14 +47,6 @@ class AskService:
         round_ = result.scalar_one_or_none()
         return round_.summary if round_ else None
 
-    async def _pending_proposal_counts(self) -> dict[str, int]:
-        result = await self.db.execute(
-            select(Proposal.type, func.count(Proposal.id))
-            .where(Proposal.state == "pending_review")
-            .group_by(Proposal.type)
-        )
-        return {row[0]: int(row[1]) for row in result.all()}
-
     async def assemble_snapshot(self) -> dict[str, Any]:
         """Everything the delivery manager is allowed to answer from."""
         tools = DatabaseTools(self.db)
@@ -77,7 +69,7 @@ class AskService:
             "backlog_top": await tools.get_backlog_items(limit=15),
             "ai_workforce": await WorkforceStatsService(self.db).get_stats(),
             "latest_standup": await self._latest_standup_summary(),
-            "pending_proposals": await self._pending_proposal_counts(),
+            "pending_proposals": await BriefService(self.db).pending_decisions(),
             "generated_at": datetime.now(timezone.utc).isoformat(),
         }
 

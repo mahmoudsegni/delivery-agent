@@ -9,10 +9,11 @@ beat job and the "generate now" button never duplicate a day's brief.
 
 import json
 import logging
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.tools import DatabaseTools
@@ -40,6 +41,36 @@ _BRIEF_SYSTEM_PROMPT = (
     "fences, no prose outside the JSON. All strings must be plain text."
 )
 
+# Pending decisions older than this are flagged in the brief (same line #49
+# draws on the Command Center). A constant, not a setting.
+_PENDING_FLAG_AFTER_HOURS = 24
+_OLDEST_SHOWN = 5
+
+
+def pending_summary(proposals, now: datetime | None = None) -> dict[str, Any]:
+    """Pure: pending proposals → per-type counts, >24h count, oldest few."""
+    now = now or datetime.now(timezone.utc)
+    rows: list[dict[str, Any]] = []
+    for p in proposals:
+        created_at = p.created_at
+        if created_at.tzinfo is None:  # naive driver (SQLite) is UTC
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        rows.append(
+            {
+                "type": p.type,
+                "summary": _summary(p, None, None),
+                "age_hours": int((now - created_at).total_seconds() // 3600),
+                "escalated": bool(p.escalated),
+            }
+        )
+    ages = [r["age_hours"] for r in rows]
+    return {
+        "counts": dict(Counter(r["type"] for r in rows)),
+        "over_24h": sum(a > _PENDING_FLAG_AFTER_HOURS for a in ages),
+        "oldest_hours": max(ages) if ages else None,
+        "oldest": sorted(rows, key=lambda r: -r["age_hours"])[:_OLDEST_SHOWN],
+    }
+
 
 class BriefService:
     """Assembles the snapshot, generates, and formats the morning brief."""
@@ -60,13 +91,14 @@ class BriefService:
         round_ = result.scalar_one_or_none()
         return round_.summary if round_ else None
 
-    async def _pending_proposal_counts(self) -> dict[str, int]:
+    async def pending_decisions(self) -> dict[str, Any]:
+        """The pending queue with age — feeds both the brief and ``/ask``."""
         result = await self.db.execute(
-            select(Proposal.type, func.count(Proposal.id))
+            select(Proposal)
             .where(Proposal.state == "pending_review")
-            .group_by(Proposal.type)
+            .order_by(Proposal.created_at)
         )
-        return {row[0]: int(row[1]) for row in result.all()}
+        return pending_summary(result.scalars().all())
 
     async def _decided_last_day(self) -> list[dict[str, Any]]:
         """Decided since yesterday — closes the loop ``pending_proposals`` opens.
@@ -113,7 +145,7 @@ class BriefService:
             "completed_last_day": await tools.get_completed_tasks(since_days=1),
             "ai_workforce": await WorkforceStatsService(self.db).get_stats(),
             "latest_standup": await self._latest_standup_summary(),
-            "pending_proposals": await self._pending_proposal_counts(),
+            "pending_proposals": await self.pending_decisions(),
             "decided_last_day": await self._decided_last_day(),
             "scope_creep": await self._scope_creep(),
         }
@@ -133,7 +165,9 @@ class BriefService:
             '  "shipped": ["work completed in the last day"],\n'
             '  "ai_delivered": ["what the AI workforce shipped or has in flight"],\n'
             '  "risks": ["risk or declining-health statement (scope_creep.unplanned_share at or above 20 is one)"],\n'
-            '  "needs_decision": ["decision waiting on the executive"],\n'
+            '  "needs_decision": ["decision waiting on the executive — lead with each '
+            "pending_proposals.oldest entry aged over 24h as "
+            "“⚠️ <type> waiting <age_hours>h: <summary>”\"],\\n"
             '  "decided": ["<decision> by <who>: <what>"],\n'
             '  "numbers": {"short label": "value"},\n'
             '  "narrative": "3-5 sentence plain-text executive narrative"\n'
