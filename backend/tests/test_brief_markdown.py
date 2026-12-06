@@ -54,6 +54,23 @@ def test_to_markdown_survives_empty_content():
     assert md == f"# Morning brief — {date(2026, 11, 15)}"
 
 
+def test_decided_section_renders_only_when_present():
+    line = "approved by mahmoud: Scope creep in Sprint 2403"
+    brief = make_brief()
+    brief.content["decided"] = [line]
+    md = BriefService.to_markdown(brief)
+    assert "## Needs your decision" in md and "## Decided" in md and f"- {line}" in md
+    assert md.index("## Needs your decision") < md.index("## Decided")  # after it, as specified
+    tg = BriefService.to_telegram_text(brief)
+    assert "Decided:" in tg and f"• {line}" in tg
+    wx = BriefService.to_webex_markdown(brief)
+    assert "**Decided**" in wx and f"- {line}" in wx
+    # Briefs written before the key existed: no heading in any renderer.
+    for out in (BriefService.to_markdown(make_brief()), BriefService.to_telegram_text(make_brief()),
+                BriefService.to_webex_markdown(make_brief())):
+        assert "Decided" not in out
+
+
 class _FakeResult:
     def __init__(self, obj):
         self._obj = obj

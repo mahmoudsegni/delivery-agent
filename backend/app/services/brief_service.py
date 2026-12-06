@@ -9,13 +9,14 @@ beat job and the "generate now" button never duplicate a day's brief.
 
 import json
 import logging
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.tools import DatabaseTools
+from app.api.v1.exec import _DECIDED, _summary
 from app.models.brief import Brief
 from app.models.proposal import Proposal
 from app.models.standup import StandupRound
@@ -67,6 +68,23 @@ class BriefService:
         )
         return {row[0]: int(row[1]) for row in result.all()}
 
+    async def _decided_last_day(self) -> list[dict[str, Any]]:
+        """Decided since yesterday — closes the loop ``pending_proposals`` opens.
+
+        ``by`` is None when the system executed without a reviewer.
+        """
+        since = datetime.now(timezone.utc) - timedelta(hours=24)
+        result = await self.db.execute(
+            select(Proposal)
+            .where(Proposal.state.in_(_DECIDED), Proposal.reviewed_at >= since)
+            .order_by(Proposal.reviewed_at.desc())
+            .limit(10)
+        )
+        return [
+            {"decision": p.state, "type": p.type, "by": p.reviewed_by, "summary": _summary(p, None, None)}
+            for p in result.scalars().all()
+        ]
+
     async def _scope_creep(self) -> dict[str, Any]:
         inv = await DashboardService(self.db).investment_profile()
         return {  # share is None with no active sprint or no points
@@ -96,6 +114,7 @@ class BriefService:
             "ai_workforce": await WorkforceStatsService(self.db).get_stats(),
             "latest_standup": await self._latest_standup_summary(),
             "pending_proposals": await self._pending_proposal_counts(),
+            "decided_last_day": await self._decided_last_day(),
             "scope_creep": await self._scope_creep(),
         }
 
@@ -115,9 +134,13 @@ class BriefService:
             '  "ai_delivered": ["what the AI workforce shipped or has in flight"],\n'
             '  "risks": ["risk or declining-health statement (scope_creep.unplanned_share at or above 20 is one)"],\n'
             '  "needs_decision": ["decision waiting on the executive"],\n'
+            '  "decided": ["<decision> by <who>: <what>"],\n'
             '  "numbers": {"short label": "value"},\n'
             '  "narrative": "3-5 sentence plain-text executive narrative"\n'
             "}\n"
+            "For `decided`, restate each `decided_last_day` entry as "
+            "`<decision> by <by>: <summary>` (\"the system\" when `by` is null); "
+            "use [] when it is empty. "
             "Use [] for empty lists and {} for empty numbers. Base every "
             "statement strictly on the data above. If the data is sparse or "
             "shows little activity, say so plainly — do not invent activity."
@@ -165,6 +188,7 @@ class BriefService:
             "ai_delivered": data.get("ai_delivered", []),
             "risks": data.get("risks", []),
             "needs_decision": data.get("needs_decision", []),
+            "decided": data.get("decided", []),
             "numbers": data.get("numbers", {}),
             "narrative": data.get("narrative", ""),
         }
@@ -187,6 +211,7 @@ class BriefService:
             ("AI workforce", content.get("ai_delivered") or []),
             ("Risks", content.get("risks") or []),
             ("Needs your decision", content.get("needs_decision") or []),
+            ("Decided", content.get("decided") or []),
         ]
         for title, items in sections:
             if not items:
@@ -224,6 +249,7 @@ class BriefService:
             ("AI workforce", content.get("ai_delivered") or []),
             ("Risks", content.get("risks") or []),
             ("Needs your decision", content.get("needs_decision") or []),
+            ("Decided", content.get("decided") or []),
         ]
         for title, items in sections:
             if not items:
@@ -261,6 +287,7 @@ class BriefService:
             ("AI workforce", content.get("ai_delivered") or []),
             ("Risks", content.get("risks") or []),
             ("Needs your decision", content.get("needs_decision") or []),
+            ("Decided", content.get("decided") or []),
         ]
         for title, items in sections:
             if not items:

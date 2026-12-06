@@ -522,6 +522,7 @@ export interface BriefContent {
   ai_delivered?: string[];
   risks?: string[];
   needs_decision?: string[];
+  decided?: string[];
   numbers?: Record<string, string | number>;
   narrative?: string;
 }
