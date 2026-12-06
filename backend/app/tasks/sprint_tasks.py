@@ -1,4 +1,6 @@
-"""Celery task: DM when the active sprint's on-time probability drops (issue #63)."""
+"""Celery tasks: sprint watchdogs — DM when the active sprint's forecast turns
+risky (issue #63); draft a scope-cut proposal when its scope creep crosses the
+threshold (issue #92)."""
 
 import asyncio
 from datetime import date
@@ -6,6 +8,7 @@ from datetime import date
 from app.config import settings
 from app.integrations.notify import notify_members
 from app.integrations.standup_state import get_redis
+from app.services.dashboard_service import DashboardService
 from app.services.forecast_service import forecast
 from app.services.sprint_service import SprintService
 from app.tasks.celery_app import celery_app
@@ -61,3 +64,37 @@ async def check_sprint_risk() -> dict:
 def check_sprint_risk_task() -> dict:
     """Beat job: DM members when the active sprint's on-time probability is low."""
     return asyncio.run(check_sprint_risk())
+
+
+async def check_scope_creep() -> dict:
+    """Draft a scope_cut proposal when the active sprint's unplanned share crosses
+    SCOPE_CREEP_THRESHOLD — once per sprint, the proposal row is the marker."""
+    if settings.scope_creep_threshold <= 0:
+        return {"skipped": "disabled"}
+
+    async with create_task_session() as session:
+        service = SprintService(session)
+        sprint = await service.get_active_sprint()
+        if sprint is None:
+            return {"skipped": "no_active_sprint"}
+
+        investment = await DashboardService(session).investment_profile(str(sprint.id))
+        share = investment.unplanned_share or 0
+        if share < settings.scope_creep_threshold:
+            return {"status": "ok", "unplanned_share": share}
+
+        # ponytail: one automatic proposal per sprint — a second wave of creep is
+        # visible on the tile; re-draft by hand with POST /sprints/{id}/scope-cut
+        if await service.has_scope_cut(sprint.id):
+            return {"status": "over", "alerted": False}
+        proposal = await service.draft_scope_cut(sprint.id)
+        await session.commit()
+        return {"status": "over", "alerted": True, "proposal_id": proposal.id,
+                "unplanned_share": share}
+
+
+# No autoretry (as the risk task): has_scope_cut already keeps a retry from drafting twice.
+@celery_app.task()
+def check_scope_creep_task() -> dict:
+    """Beat job: draft a scope_cut proposal when the active sprint's scope creep is over threshold."""
+    return asyncio.run(check_scope_creep())

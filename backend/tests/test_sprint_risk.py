@@ -31,10 +31,14 @@ class FakeResult:
 class FakeSession:
     def __init__(self, results):
         self._results = list(results)
+        self.commits = 0
 
     async def execute(self, stmt):
         assert self._results, f"unexpected extra query: {stmt}"
         return self._results.pop(0)
+
+    async def commit(self):
+        self.commits += 1
 
 
 def _fake_ctx(results):

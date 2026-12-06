@@ -67,6 +67,13 @@ if settings.sprint_risk_threshold > 0:
         "task": "app.tasks.sprint_tasks.check_sprint_risk_task",
         "schedule": 1800.0,  # 30-min checks: a drop lands within ~30 min
     }
+# Scope creep: draft a scope_cut proposal when the active sprint's unplanned
+# share crosses the threshold (issue #92).
+if settings.scope_creep_threshold > 0:
+    _beat_schedule["scope-creep-check"] = {
+        "task": "app.tasks.sprint_tasks.check_scope_creep_task",
+        "schedule": 1800.0,
+    }
 # Periodic pull from the external task provider — only when explicitly enabled
 # (the mock provider would otherwise flood the DB with new tasks each run).
 if settings.task_sync_enabled:

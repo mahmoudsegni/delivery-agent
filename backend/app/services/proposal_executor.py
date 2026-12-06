@@ -9,6 +9,8 @@ Azure DevOps is read-only for this deployment (PUSH_ENABLED=false), so
   item) so applying the plan in ADO is a click-through, not a re-typing job.
 - retro_digest: saves the approved markdown to Sprint.retrospective_notes
   (the caller's commit makes it durable — nothing is committed here).
+- scope_cut: produces the move-out checklist for the items proposed to defer
+  (same read-only rule as sprint_planning — nothing moves in ADO from here).
 
 Every outcome (sent / skipped / failed, per person) lands in
 ``execution_result`` so the audit trail shows exactly what happened.
@@ -99,6 +101,18 @@ def _sprint_checklist(proposal: Proposal) -> dict[str, Any]:
     }
 
 
+def _scope_cut_checklist(proposal: Proposal) -> dict[str, Any]:
+    content = proposal.content or {}
+    titles = {i["item"]: i.get("title") for i in content.get("items", []) if isinstance(i, dict)}
+    return {
+        "action": "apply_in_ado",
+        "targetSprint": content.get("sprint_id"),
+        "items": [{"item": d, "title": titles.get(d, "")} for d in content.get("defer", [])],
+        "note": "Azure DevOps is read-only from here: move these items out of the sprint in ADO "
+                "(next sprint or backlog). The next sync will pick the change up.",
+    }
+
+
 async def _save_retro(proposal: Proposal, db: AsyncSession | None) -> dict[str, Any]:
     content = proposal.content or {}
     sprint_id = UUID(content.get("sprint_id"))
@@ -125,6 +139,8 @@ async def execute(proposal: Proposal, approver: str, db: AsyncSession | None = N
                 proposal.state = "executed"
         elif proposal.type == "sprint_planning":
             result = _sprint_checklist(proposal)
+        elif proposal.type == "scope_cut":
+            result = _scope_cut_checklist(proposal)
         else:
             return
     except Exception as exc:  # noqa: BLE001

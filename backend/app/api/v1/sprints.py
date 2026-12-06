@@ -24,6 +24,7 @@ from app.services.forecast_service import forecast
 from app.services.sprint_service import (
     PendingReleaseNotesError,
     PendingRetroError,
+    PendingScopeCutError,
     SprintNotFoundError,
     SprintService,
 )
@@ -227,6 +228,32 @@ async def draft_retro(
             detail=f"Sprint not found: {sprint_id}",
         )
     except PendingRetroError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return ProposalResponse.model_validate(proposal, from_attributes=True)
+
+
+@router.post(
+    "/{sprint_id}/scope-cut",
+    response_model=ProposalResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def draft_scope_cut(
+    sprint_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ProposalResponse:
+    """Draft a scope-cut proposal → pending_review (active sprint over SCOPE_CREEP_THRESHOLD)."""
+    service = SprintService(db)
+    try:
+        proposal = await service.draft_scope_cut(sprint_id)
+        await db.commit()
+    except SprintNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Sprint not found: {sprint_id}",
+        )
+    except PendingScopeCutError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

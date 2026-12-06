@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     # Sprint-at-risk watchdog: DM when the active sprint's forecast on-time
     # probability drops below this percent (issue #63). 0 = off.
     sprint_risk_threshold: int = 50
+    # Scope creep: % of the active sprint's points added after it started that
+    # drafts a scope_cut proposal (once per sprint, issue #92). 0 = off.
+    scope_creep_threshold: int = 20
 
     # Demo mode: replay pre-recorded agent responses (proposals, standup
     # digests, briefs, ask answers) instead of calling any LLM, so the full

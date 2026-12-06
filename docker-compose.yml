@@ -100,9 +100,10 @@ x-backend-env: &backend-env
   CONFIDENCE_SNAPSHOT_CRON: ${CONFIDENCE_SNAPSHOT_CRON:-30 23 * * *}
   MORNING_BRIEF_ENABLED: ${MORNING_BRIEF_ENABLED:-true}
   MORNING_BRIEF_CRON: ${MORNING_BRIEF_CRON:-0 8 * * *}
-  # Watchdogs: LLM budget (#60/#62), sprint risk (#63), stale groom
+  # Watchdogs: LLM budget (#60/#62), sprint risk (#63), scope creep (#92), stale groom
   LLM_DAILY_TOKEN_BUDGET: ${LLM_DAILY_TOKEN_BUDGET:-0}
   SPRINT_RISK_THRESHOLD: ${SPRINT_RISK_THRESHOLD:-50}
+  SCOPE_CREEP_THRESHOLD: ${SCOPE_CREEP_THRESHOLD:-20}
   GROOM_STALE_DAYS: ${GROOM_STALE_DAYS:-14}
 
 services:

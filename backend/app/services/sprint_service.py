@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.config import settings
 from app.models.proposal import Proposal
 from app.models.sprint import Sprint
 from app.models.standup import StandupRound
@@ -19,6 +20,7 @@ from app.schemas.sprint import (
     SprintUpdate,
     SprintWithStats,
 )
+from app.services.agent_analysis_service import CONTAINER_TYPES
 from app.services.groq_client import groq_chat
 
 logger = logging.getLogger(__name__)
@@ -38,6 +40,12 @@ class PendingReleaseNotesError(Exception):
 
 class PendingRetroError(Exception):
     """Raised when a retro digest for this sprint awaits review."""
+
+    pass
+
+
+class PendingScopeCutError(Exception):
+    """Raised when a scope-cut proposal for this sprint awaits review."""
 
     pass
 
@@ -360,7 +368,7 @@ class SprintService:
         """
         sprint = await self.get_sprint(sprint_id)
 
-        if await self._pending_draft("release_notes", sprint_id):
+        if await self._draft_for("release_notes", sprint_id):
             raise PendingReleaseNotesError(
                 f"A release-notes draft for {sprint.name} is already pending review."
             )
@@ -408,20 +416,24 @@ class SprintService:
         await self.db.refresh(proposal)
         return proposal
 
-    async def _pending_draft(self, proposal_type: str, sprint_id: UUID) -> Proposal | None:
-        """The pending_review proposal of ``proposal_type`` for this sprint, if any."""
-        pending = (
-            await self.db.execute(
-                select(Proposal).where(
-                    Proposal.type == proposal_type,
-                    Proposal.state == "pending_review",
-                )
-            )
-        ).scalars()
+    async def _draft_for(
+        self, proposal_type: str, sprint_id: UUID, state: str | None = "pending_review"
+    ) -> Proposal | None:
+        """The proposal of ``proposal_type`` for this sprint in ``state`` (any state when
+        None), if any. Proposals carry the sprint inside JSON, so the match is in python."""
+        query = select(Proposal).where(Proposal.type == proposal_type)
+        if state:
+            query = query.where(Proposal.state == state)
+        found = (await self.db.execute(query)).scalars()
         return next(
-            (p for p in pending if (p.content or {}).get("sprint_id") == str(sprint_id)),
+            (p for p in found if (p.content or {}).get("sprint_id") == str(sprint_id)),
             None,
         )
+
+    async def has_scope_cut(self, sprint_id: UUID) -> bool:
+        """Any scope_cut proposal for this sprint, whatever its state — the beat check's
+        once-per-sprint marker (a rejected cut must not come back every 30 min)."""
+        return await self._draft_for("scope_cut", sprint_id, state=None) is not None
 
     async def draft_retro(self, sprint_id: UUID) -> Proposal:
         """Draft a markdown sprint retro (shipped / carried over / blockers / changes).
@@ -434,7 +446,7 @@ class SprintService:
         if sprint.status != "completed":
             raise ValueError(f"Retro needs a completed sprint; {sprint.name} is {sprint.status}.")
 
-        if await self._pending_draft("retro_digest", sprint_id):
+        if await self._draft_for("retro_digest", sprint_id):
             raise PendingRetroError(f"A retro digest for {sprint.name} is already pending review.")
 
         tasks = await self.get_sprint_tasks(sprint_id)
@@ -495,6 +507,93 @@ class SprintService:
             ),
             confidence="medium",
             created_by_agent="retro",
+        )
+        self.db.add(proposal)
+        await self.db.flush()
+        await self.db.refresh(proposal)
+        return proposal
+
+    async def draft_scope_cut(self, sprint_id: UUID) -> Proposal:
+        """Draft a scope-cut proposal from the active sprint's mid-sprint additions.
+
+        Deterministic, no LLM: the items that arrived after the sprint started
+        *are* the proposal (#92); the ones not started yet are proposed to
+        defer, started work is kept. Returns a ``scope_cut`` proposal in
+        ``pending_review`` — ADO stays read-only, the human decides.
+        """
+        from app.services.dashboard_service import DashboardService  # module-level: circular
+
+        sprint = await self.get_sprint(sprint_id)
+        if sprint.status != "active":
+            raise ValueError("Scope cuts apply to the active sprint")
+        if await self._draft_for("scope_cut", sprint_id):
+            raise PendingScopeCutError(
+                f"A scope-cut proposal for {sprint.name} is already pending review."
+            )
+
+        investment = await DashboardService(self.db).investment_profile(str(sprint_id))
+        share = investment.unplanned_share or 0
+        if investment.unplanned_items == 0 or share < settings.scope_creep_threshold:
+            raise ValueError(
+                f"Unplanned share {share:g}% is below the {settings.scope_creep_threshold}% threshold"
+            )
+
+        # Same predicate as the investment tile's unplanned count. Containers
+        # (Epic/Feature/Release) are not sprint work — filtered here, in python,
+        # so a NULL work_item_type (local task) still counts, as it does there.
+        rows = (
+            await self.db.execute(
+                select(Task)
+                .where(
+                    Task.sprint_id == sprint.id,
+                    func.date(func.coalesce(Task.external_created_at, Task.created_at))
+                    > sprint.start_date,
+                )
+                .order_by(Task.created_at.desc())
+            )
+        ).scalars().all()
+        items = [
+            {
+                "item": f"#{t.external_id}" if t.external_id else f"#{t.id[:8]}",
+                "title": t.title,
+                "status": t.status,
+                "points": t.story_points or 0,
+                "added": str((t.external_created_at or t.created_at).date()),
+            }
+            for t in rows
+            if t.work_item_type not in CONTAINER_TYPES
+        ]
+        not_started = ("backlog", "todo")
+        defer = [i["item"] for i in items if i["status"] in not_started]
+        bullets = "\n".join(
+            f"- **{i['item']}** {i['title']} — {i['points']} pts, {i['status']} "
+            + ("→ defer" if i["status"] in not_started else "— keep")
+            for i in items
+        )
+        markdown = (
+            f"## Scope creep in {sprint.name}\n\n"
+            f"{share:g}% of the sprint's points arrived after it started ({len(items)} items).\n\n"
+            f"{bullets}\n"
+        )
+
+        proposal = Proposal(
+            type="scope_cut",
+            state="pending_review",
+            content={
+                "sprint_id": str(sprint_id),
+                "unplanned_share": share,
+                "unplanned_points": investment.unplanned_points,
+                "total_points": investment.total_points,
+                "items": items,
+                "defer": defer,
+                "markdown": markdown,
+            },
+            reasoning=(
+                f"{len(items)} items ({share:g}%) added after {sprint.name} started — "
+                f"{len(defer)} not started, proposed to defer."
+            ),
+            confidence="high",
+            created_by_agent="scope-watch",
         )
         self.db.add(proposal)
         await self.db.flush()
