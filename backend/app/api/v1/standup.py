@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db
 from app.models.team import TeamMember
+from app.services.groq_client import GroqError
 from app.services.standup_service import StandupService
 
 router = APIRouter(prefix="/standup", tags=["standup"])
@@ -31,6 +32,10 @@ class SubmitEntryRequest(BaseModel):
     yesterday: str = Field(..., min_length=1)
     today: str = Field(..., min_length=1)
     blockers: str | None = None
+
+
+class TranscriptRequest(BaseModel):
+    text: str = Field(..., min_length=1)
 
 
 async def _member_names(db: AsyncSession, entries: list) -> dict[str, str]:
@@ -119,6 +124,24 @@ async def submit_entry(
     if complete:
         close_standup_round.delay(str(round_id))
     return {"recorded": True, "round_complete": complete}
+
+
+@router.post("/rounds/{round_id}/transcript")
+async def ingest_transcript(
+    round_id: UUID, body: TranscriptRequest, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    """Pre-fill the open round from pasted call notes (issue #105).
+
+    One LLM call extracts per-speaker updates; each roster member gets a
+    Telegram DM with the draft and confirms with ✅. Nothing is recorded
+    until they do. Unresolved speakers come back for the human to handle.
+    """
+    try:
+        return await StandupService(db).ingest_transcript(str(round_id), body.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except GroqError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
 
 @router.post("/rounds/{round_id}/close", status_code=status.HTTP_202_ACCEPTED)

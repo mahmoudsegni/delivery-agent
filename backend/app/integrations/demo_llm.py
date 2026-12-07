@@ -332,10 +332,43 @@ _ASK = [
     ),
 ]
 
+# ------------------------------------------------- standup-by-transcript (#105)
+_TRANSCRIPT = [
+    {
+        "speakers": [
+            {
+                "speaker": "Sarah Chen",
+                "member": "Sarah Chen",
+                "yesterday": "Closed the Loyalty DAL update (#4109) and opened its review",
+                "today": "Pairing with Jonah on the delivery-status sandbox setup (#4107)",
+                "blocked": False,
+                "blocker_text": None,
+            },
+            {
+                "speaker": "Jonah",
+                "member": "Jonah Klein",
+                "yesterday": "Finished the order-status endpoint wiring",
+                "today": "Running the integration tests once credentials land",
+                "blocked": True,
+                "blocker_text": "Sandbox credentials for the delivery-status integration are still not issued",
+            },
+            {
+                "speaker": "Dave (contractor)",
+                "member": None,
+                "yesterday": "Reviewed the CDN proof of concept",
+                "today": "Writing up the review notes",
+                "blocked": False,
+                "blocker_text": None,
+            },
+        ]
+    }
+]
+
 # Marker (lowercased substring) -> variants, first match wins. Anything that
 # matches no marker is an ask-the-DM style question.
 _KINDS: tuple[tuple[str, list], ...] = (
     ("analyze today's standup", _STANDUP),
+    ("meeting transcript", _TRANSCRIPT),
     ("blocked or stuck work items", _BLOCKERS),
     ("candidate backlog items", _SPRINT_PLAN),
     ("release readiness facts", _RELEASE),

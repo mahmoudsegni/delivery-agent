@@ -30,6 +30,7 @@ PLAN = "Plan Sprint 2404.\n\nCandidate backlog items (pick only from these, by '
 RELEASE = "Release readiness facts (computed, do not change the status):"
 BRIEF = "Write the morning brief for 2026-11-15 from the live delivery data below."
 TRIAGE = "Decide whether this task is suitable for an autonomous AI coding agent."
+TRANSCRIPT = "Extract the standup updates from this meeting transcript."
 ASK_SYSTEM = (
     "You are the delivery manager for this organization, answering a busy executive."
 )
@@ -46,11 +47,14 @@ def test_each_agent_kind_replays_parseable_json_with_expected_shape():
             str,
         ),
         TRIAGE: ({"suitable", "confidence", "reason"}, str),
+        TRANSCRIPT: ({"speakers"}, list),
     }
     for prompt, (keys, blockers_type) in shapes.items():
         data = extract_json(demo_completion(msg(prompt)))
         missing = keys - data.keys()
         assert not missing, f"{prompt[:30]}... missing keys: {missing}"
+        if prompt == TRANSCRIPT:
+            assert all({"speaker", "member", "yesterday", "today", "blocked"} <= s.keys() for s in data["speakers"])
         if prompt == STANDUP:
             for b in data["blockers"]:
                 assert {"member", "issue", "severity", "suggestedAction"} <= b.keys()

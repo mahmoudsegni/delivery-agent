@@ -9,28 +9,65 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import UUID
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.integrations import standup_state
+from app.integrations.telegram_client import TelegramClient
 from app.models.proposal import Proposal
 from app.models.sprint import Sprint
 from app.models.standup import StandupEntry, StandupRound
 from app.models.task import Task
 from app.models.team import TeamMember
-from app.services.groq_client import extract_json, groq_chat
+from app.services.groq_client import extract_json, groq_chat, groq_json
 from app.services.task_service import TaskService
 
 logger = logging.getLogger(__name__)
 
 # Ordered standup questions. Step name -> question text.
 STEPS = ["yesterday", "today", "blockers"]
+# Conversations in this step wait for a ✅/✏️ reply to a transcript draft.
+CONFIRM_STEP = "confirm"
 QUESTIONS = {
     "yesterday": "📋 Standup time! What did you complete **yesterday**?",
     "today": "What are you working on **today**?",
     "blockers": "Any **blockers** or concerns? (reply 'none' if all good)",
 }
 _NO_BLOCKER_WORDS = {"none", "no", "nope", "n/a", "na", "nothing"}
+
+_TRANSCRIPT_SYSTEM = (
+    "You extract standup updates from a meeting transcript. Return ONLY a single valid "
+    "JSON object, no markdown or prose, shaped "
+    '{"speakers": [{"speaker": "<name as written in the transcript>", '
+    '"member": "<roster name copied exactly, or null if the speaker is not on the roster>", '
+    '"yesterday": "<what they finished, first person, or null>", '
+    '"today": "<what they are doing next, first person, or null>", '
+    '"blocked": true, "blocker_text": "<the blocker, or null>"}]}. '
+    "One item per speaker who gave an update; skip people who only chaired or listened. "
+    "Use what the speaker said, never invent work: null beats a guess."
+)
+
+
+def _resolve_speaker(name: str | None, members: list[TeamMember]) -> TeamMember | None:
+    """Map the LLM's ``member`` field onto the roster: full name, else a unique first name."""
+    key = (name or "").strip().lower()
+    if not key:
+        return None
+    by_name = [m for m in members if m.name.strip().lower() == key]
+    by_first = by_name or [m for m in members if m.name.lower().split()[0] == key.split()[0]]
+    return by_first[0] if len(by_first) == 1 else None
+
+
+def _render_draft(draft: dict) -> str:
+    return (
+        "📝 I drafted your standup from the call notes:\n\n"
+        f"• Yesterday: {draft['yesterday'] or '—'}\n"
+        f"• Today: {draft['today'] or '—'}\n"
+        f"• Blockers: {draft['blockers'] or 'None'}\n\n"
+        "Nothing is recorded until you confirm — reply ✅ to confirm, ✏️ to edit."
+    )
 
 
 async def _analyze_standup_json(prompt: str) -> dict:
@@ -157,6 +194,82 @@ class StandupService:
         await self.db.commit()
         return await self._is_round_complete(round_id)
 
+    async def ingest_transcript(self, round_id: str, text: str) -> dict:
+        """Pre-fill the open round from a call transcript (issue #105).
+
+        One LLM call extracts per-speaker updates; each roster member with an
+        open entry gets the result stored as a *draft* in ``raw_text`` — the
+        answer columns stay empty, so nothing reaches the digest until the
+        member replies ✅ over Telegram (``record_answer`` at ``CONFIRM_STEP``).
+        Unresolved drafts expire with the round.
+        """
+        round_ = await self.db.get(StandupRound, round_id)
+        if round_ is None:
+            raise ValueError("Standup round not found")
+        if round_.status != "collecting":
+            raise ValueError("This standup is already closed")
+        if not settings.telegram_bot_token:
+            raise ValueError("TELEGRAM_BOT_TOKEN not set — drafts are confirmed over Telegram")
+
+        entries = await self.get_entries(round_id)
+        res = await self.db.execute(
+            select(TeamMember).where(TeamMember.id.in_([e.member_id for e in entries]))
+        )
+        members = list(res.scalars().all())
+        entry_by_member = {e.member_id: e for e in entries}
+
+        roster = "\n".join(
+            f"- {m.name}" + (f" ({m.external_id})" if m.external_id else "") for m in members
+        )
+        data = await groq_json(
+            "Extract the standup updates from this meeting transcript.\n\n"
+            f"ROSTER (copy 'member' from here exactly):\n{roster}\n\nTRANSCRIPT:\n{text.strip()}",
+            _TRANSCRIPT_SYSTEM,
+            feature="standup_transcript",
+        )
+
+        drafted, unresolved, skipped = [], [], []
+        r = standup_state.get_redis()
+        try:
+            tg = TelegramClient(settings.telegram_bot_token)
+            for item in data.get("speakers") or []:
+                member = _resolve_speaker(item.get("member"), members)
+                if member is None:
+                    unresolved.append(item.get("speaker") or item.get("member") or "unknown")
+                    continue
+                entry = entry_by_member[member.id]
+                if entry.completed or (entry.raw_text or {}).get("skipped"):
+                    skipped.append(f"{member.name}: already answered or marked out")
+                    continue
+                if not member.telegram_chat_id:
+                    skipped.append(f"{member.name}: no Telegram link")
+                    continue
+                draft = {
+                    "yesterday": (item.get("yesterday") or "").strip() or None,
+                    "today": (item.get("today") or "").strip() or None,
+                    "blockers": ((item.get("blocker_text") or "").strip() or None)
+                    if item.get("blocked")
+                    else None,
+                }
+                entry.raw_text = {**(entry.raw_text or {}), "source": "transcript", "draft": draft}
+                await self.db.commit()  # durable before the member is asked to confirm
+                await standup_state.set_convo(
+                    r,
+                    member.telegram_chat_id,
+                    {"round_id": round_id, "entry_id": entry.id, "step": CONFIRM_STEP},
+                )
+                try:
+                    await tg.send_message(member.telegram_chat_id, _render_draft(draft))
+                except httpx.HTTPError as exc:
+                    logger.warning("Transcript draft DM failed for %s: %s", member.name, exc)
+                    await standup_state.clear_convo(r, member.telegram_chat_id)
+                    skipped.append(f"{member.name}: Telegram delivery failed")
+                    continue
+                drafted.append(member.name)
+        finally:
+            await r.aclose()
+        return {"drafted": drafted, "unresolved": unresolved, "skipped": skipped}
+
     async def link_member(
         self, code: str, chat_id: str, username: str | None
     ) -> str:
@@ -263,6 +376,8 @@ class StandupService:
             if entry is None:
                 await standup_state.clear_convo(r, chat_id)
                 return AnswerResult(reply=None)
+            if step == CONFIRM_STEP:
+                return await self._answer_draft(r, chat_id, entry, text)
 
             # Append raw message (audit trail).
             raw = entry.raw_text or {"messages": []}
@@ -299,6 +414,44 @@ class StandupService:
             )
         finally:
             await r.aclose()
+
+    async def _answer_draft(
+        self, r, chat_id: str, entry: StandupEntry, text: str
+    ) -> AnswerResult:
+        """Handle the reply to a transcript draft: ✅ records it, ✏️ restarts the questions.
+
+        Until then the draft lives only in ``raw_text``; a round that closes
+        with the draft unconfirmed analyses the member as '(no response)'.
+        """
+        # "✏️" is U+270F + U+FE0F; strip the variation selector so both forms match.
+        reply_key = text.strip().replace("\ufe0f", "")
+        if reply_key == "✏":
+            await standup_state.set_convo(
+                r, chat_id, {"round_id": entry.round_id, "entry_id": entry.id, "step": STEPS[0]}
+            )
+            return AnswerResult(reply=QUESTIONS[STEPS[0]], round_id=entry.round_id)
+        if reply_key != "✅":
+            return AnswerResult(reply="Reply ✅ to confirm this draft, or ✏️ to edit it.")
+        round_ = await self.db.get(StandupRound, entry.round_id)
+        if round_.status != "collecting":
+            await standup_state.clear_convo(r, chat_id)
+            return AnswerResult(reply="That standup already closed — nothing was recorded.")
+
+        draft = (entry.raw_text or {}).get("draft") or {}
+        entry.yesterday = draft.get("yesterday")
+        entry.today = draft.get("today")
+        entry.blockers = draft.get("blockers")
+        entry.raw_text = {k: v for k, v in (entry.raw_text or {}).items() if k != "draft"}
+        entry.completed = True
+        entry.submitted_at = datetime.now(timezone.utc)
+        await standup_state.clear_convo(r, chat_id)
+        await self.db.commit()
+        return AnswerResult(
+            reply="✅ Thanks, your standup is recorded!",
+            entry_completed=True,
+            round_id=entry.round_id,
+            round_complete=await self._is_round_complete(entry.round_id),
+        )
 
     async def mark_skipped(self, chat_id: str, reason: str) -> str:
         """Mark the linked member out for the open collecting round (issue #31).
