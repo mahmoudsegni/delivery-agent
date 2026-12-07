@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 from app.agents.tools import DatabaseTools
 from app.models.proposal import Proposal
 from app.schemas.dashboard import InvestmentProfileResponse
+from app.services.ask_service import AskService
 from app.services.brief_service import BriefService, pending_summary
 from app.services.confidence_service import ConfidenceService
 from app.services.dashboard_service import DashboardService
@@ -35,7 +36,7 @@ async def test_scope_creep_carries_the_active_sprints_unplanned_share(monkeypatc
         )
 
     monkeypatch.setattr(DashboardService, "investment_profile", investment_profile)
-    out = await BriefService(FakeDB([]))._scope_creep()
+    out = await BriefService(FakeDB([])).scope_creep()
     assert out == {"sprint": "Sprint 2405", "unplanned_items": 3, "unplanned_share": 21.5}
 
 
@@ -44,7 +45,7 @@ async def test_scope_creep_without_an_active_sprint_has_no_share(monkeypatch):
         return _profile()
 
     monkeypatch.setattr(DashboardService, "investment_profile", investment_profile)
-    assert await BriefService(FakeDB([]))._scope_creep() == {
+    assert await BriefService(FakeDB([])).scope_creep() == {
         "sprint": None,
         "unplanned_items": 0,
         "unplanned_share": None,
@@ -71,12 +72,49 @@ async def test_assemble_snapshot_carries_scope_creep(monkeypatch):
         (WorkforceStatsService, "get_stats"),
         (BriefService, "_latest_standup_summary"),
         (BriefService, "pending_decisions"),
-        (BriefService, "_decided_last_day"),
+        (BriefService, "decided_last_day"),
     ]:
         monkeypatch.setattr(owner, name, nothing)
 
     snapshot = await BriefService(FakeDB([])).assemble_snapshot()
     assert snapshot["scope_creep"] == {"sprint": None, "unplanned_items": 0, "unplanned_share": 21.5}
+
+
+async def test_ask_snapshot_carries_decided_last_day_and_scope_creep(monkeypatch):
+    """/ask carries the brief's decided-last-day and scope-creep reads (issue #103)."""
+    async def nothing(self, *args, **kwargs):
+        return None
+
+    async def no_streams(self):
+        return []
+
+    decided, creep = [{"decision": "approved", "type": "scope_cut"}], {"unplanned_share": 21.5}
+
+    async def _decided(self):
+        return decided
+
+    async def _creep(self):
+        return creep
+
+    monkeypatch.setattr(StreamService, "list_streams", no_streams)
+    monkeypatch.setattr(BriefService, "decided_last_day", _decided)
+    monkeypatch.setattr(BriefService, "scope_creep", _creep)
+    for owner, name in [
+        (ConfidenceService, "get_portfolio_confidence"),
+        (ConfidenceService, "get_portfolio_trend"),
+        (DatabaseTools, "get_sprint_status"),
+        (DatabaseTools, "get_team_capacity"),
+        (DatabaseTools, "get_completed_tasks"),
+        (DatabaseTools, "get_backlog_items"),
+        (WorkforceStatsService, "get_stats"),
+        (AskService, "_latest_standup_summary"),
+        (BriefService, "pending_decisions"),
+    ]:
+        monkeypatch.setattr(owner, name, nothing)
+
+    snapshot = await AskService(FakeDB([])).assemble_snapshot()
+    assert snapshot["decided_last_day"] == decided
+    assert snapshot["scope_creep"] == creep
 
 
 def _decided_proposal(**kw) -> Proposal:
@@ -98,7 +136,7 @@ async def test_decided_last_day_lists_what_was_decided_and_by_whom():
         _decided_proposal(state="rejected", type="task_assignment", reviewed_by=None, reasoning=None),
     ]
     db = FakeDB([FakeResult(rows)])
-    out = await BriefService(db)._decided_last_day()
+    out = await BriefService(db).decided_last_day()
     assert [d["decision"] for d in out] == ["approved", "rejected"]
     assert out[0] == {
         "decision": "approved",

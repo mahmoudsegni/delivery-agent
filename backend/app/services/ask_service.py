@@ -70,6 +70,8 @@ class AskService:
             "ai_workforce": await WorkforceStatsService(self.db).get_stats(),
             "latest_standup": await self._latest_standup_summary(),
             "pending_proposals": await BriefService(self.db).pending_decisions(),
+            "decided_last_day": await BriefService(self.db).decided_last_day(),
+            "scope_creep": await BriefService(self.db).scope_creep(),
             "generated_at": datetime.now(timezone.utc).isoformat(),
         }
 

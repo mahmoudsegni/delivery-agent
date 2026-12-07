@@ -100,7 +100,7 @@ class BriefService:
         )
         return pending_summary(result.scalars().all())
 
-    async def _decided_last_day(self) -> list[dict[str, Any]]:
+    async def decided_last_day(self) -> list[dict[str, Any]]:
         """Decided since yesterday — closes the loop ``pending_proposals`` opens.
 
         ``by`` is None when the system executed without a reviewer.
@@ -117,7 +117,7 @@ class BriefService:
             for p in result.scalars().all()
         ]
 
-    async def _scope_creep(self) -> dict[str, Any]:
+    async def scope_creep(self) -> dict[str, Any]:
         inv = await DashboardService(self.db).investment_profile()
         return {  # share is None with no active sprint or no points
             "sprint": inv.sprint_name,
@@ -146,8 +146,8 @@ class BriefService:
             "ai_workforce": await WorkforceStatsService(self.db).get_stats(),
             "latest_standup": await self._latest_standup_summary(),
             "pending_proposals": await self.pending_decisions(),
-            "decided_last_day": await self._decided_last_day(),
-            "scope_creep": await self._scope_creep(),
+            "decided_last_day": await self.decided_last_day(),
+            "scope_creep": await self.scope_creep(),
         }
 
     # ------------------------------------------------------------------
