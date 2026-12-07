@@ -348,11 +348,15 @@ class StandupService:
                 )
                 self.db.add(entry)
                 await self.db.flush()  # get entry.id
-                # Keyed by email: that is what the Webex webhook reports as
-                # ``personEmail`` when the member replies (inbound, phase 2).
+                # Armed under the key the member's *reply* arrives on: the Telegram
+                # chat_id when linked (``standup_tasks._deliver_to_member`` DMs there
+                # and the bot calls ``record_answer(chat_id, …)``), else the email a
+                # Webex webhook reports as ``personEmail`` (inbound, phase 2).
                 await standup_state.set_convo(
                     r,
-                    member.email,
+                    member.telegram_chat_id
+                    if settings.telegram_bot_token and member.telegram_chat_id
+                    else member.email,
                     {"round_id": round_.id, "entry_id": entry.id, "step": STEPS[0]},
                 )
         finally:

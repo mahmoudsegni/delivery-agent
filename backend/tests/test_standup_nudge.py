@@ -1,14 +1,15 @@
-"""Pure tests for the standup nudge task (issue #26).
+"""Pure tests for the standup DM tasks + round arming (issues #26, #106).
 
 No network, no DB: ``create_task_session`` is patched to a fake session whose
 queries return canned results in order, ``members_to_prompt`` is stubbed at
-class level, and both delivery paths (Telegram client / Webex helper) are
-recorded, never sent.
+class level, Redis is a dict, and both delivery paths (Telegram client / Webex
+helper) are recorded, never sent.
 """
 
 import uuid
 
 from app.config import settings
+from app.integrations import standup_state
 from app.models.standup import StandupRound
 from app.models.team import TeamMember
 from app.services.standup_service import StandupService
@@ -34,6 +35,31 @@ class FakeSession:
     async def execute(self, stmt):
         assert self._results, f"unexpected extra query: {stmt}"
         return self._results.pop(0)
+
+    def add(self, obj):  # start_round: the ORM objects are never flushed here
+        pass
+
+    async def flush(self):
+        pass
+
+    async def commit(self):
+        pass
+
+
+class FakeRedis:
+    """Just enough async Redis (str values) for ``set_convo``/``get_convo``."""
+
+    def __init__(self):
+        self.data: dict[str, str] = {}
+
+    async def set(self, key, value, ex=None):
+        self.data[key] = value
+
+    async def get(self, key):
+        return self.data.get(key)
+
+    async def aclose(self):
+        pass
 
 
 def _fake_ctx(results):
@@ -66,6 +92,18 @@ def _round():
     return StandupRound(id=str(uuid.uuid4()), status="collecting")
 
 
+class RecordingTelegram:
+    """Stands in for ``TelegramClient``; records (chat_id, text) instead of sending."""
+
+    sent: list[tuple[str, str]] = []
+
+    def __init__(self, token):
+        pass
+
+    async def send_message(self, chat_id, text):
+        self.sent.append((chat_id, text))
+
+
 async def _run_nudge(monkeypatch, *, round_, members, answered_ids):
     monkeypatch.setattr(standup_tasks, "create_task_session", lambda: _fake_ctx(
         [FakeResult(scalar=round_), FakeResult(scalars=answered_ids)]
@@ -74,22 +112,16 @@ async def _run_nudge(monkeypatch, *, round_, members, answered_ids):
         monkeypatch.setattr(
             StandupService, "members_to_prompt", lambda self: _async(members)
         )
-    tg_sent, wx_sent = [], []
-
-    class FakeTelegram:
-        def __init__(self, token):
-            pass
-
-        async def send_message(self, chat_id, text):
-            tg_sent.append((chat_id, text))
+    RecordingTelegram.sent = []
+    wx_sent = []
 
     async def fake_webex(member, text):
         wx_sent.append((member.email, text))
         return {"sent": True}
 
-    monkeypatch.setattr(standup_tasks, "TelegramClient", FakeTelegram)
+    monkeypatch.setattr(standup_tasks, "TelegramClient", RecordingTelegram)
     monkeypatch.setattr(standup_tasks, "_deliver_to_member_webex", fake_webex)
-    return await standup_tasks._nudge(), tg_sent, wx_sent
+    return await standup_tasks._nudge(), RecordingTelegram.sent, wx_sent
 
 
 async def test_nudge_dmss_only_members_without_entry(monkeypatch):
@@ -155,3 +187,54 @@ async def test_send_question_still_routes_through_webex_helper(monkeypatch):
     result = await standup_tasks._send_question("r1", member.id)
     assert result == {"round_id": "r1", "member_id": member.id, "sent": True}
     assert sent and sent[0][0] == member.email
+
+
+async def test_send_question_prefers_telegram_for_linked_chats(monkeypatch):
+    monkeypatch.setattr(settings, "telegram_bot_token", "t")
+    RecordingTelegram.sent = []
+    wx_sent = []
+
+    async def fake_webex(member, text):
+        wx_sent.append(member.email)
+        return {"sent": True}
+
+    linked = _member("Sarah Chen", chat_id="42")
+    monkeypatch.setattr(standup_tasks, "create_task_session", lambda: _fake_ctx(
+        [FakeResult(scalar=linked)]
+    ))
+    monkeypatch.setattr(standup_tasks, "TelegramClient", RecordingTelegram)
+    monkeypatch.setattr(standup_tasks, "_deliver_to_member_webex", fake_webex)
+    result = await standup_tasks._send_question("r1", linked.id)
+    assert result["sent"] is True
+    assert [c for c, _ in RecordingTelegram.sent] == ["42"]  # the first question too
+    assert "What did you complete" in RecordingTelegram.sent[0][1]
+    assert not wx_sent
+
+
+# --- start_round arms the reply convo under the key record_answer looks up ---
+
+async def _start_round(monkeypatch, members):
+    redis = FakeRedis()
+    monkeypatch.setattr(standup_state, "get_redis", lambda: redis)
+    monkeypatch.setattr(StandupService, "members_to_prompt", lambda self: _async(members))
+    await StandupService(FakeSession([])).start_round()
+    return redis
+
+
+async def test_start_round_arms_linked_members_under_telegram_chat_id(monkeypatch):
+    """#106: the Telegram bot calls ``record_answer(chat_id, …)`` — the convo must
+    live under that same chat_id, exactly where ``_send_question`` DMs."""
+    monkeypatch.setattr(settings, "telegram_bot_token", "t")
+    linked, webex_only = _member("Sarah Chen", chat_id="42"), _member("Tom Okafor")
+    redis = await _start_round(monkeypatch, [linked, webex_only])
+    assert await standup_state.get_convo(redis, "42") is not None
+    assert await standup_state.get_convo(redis, linked.email) is None
+    assert await standup_state.get_convo(redis, webex_only.email) is not None
+
+
+async def test_start_round_falls_back_to_email_without_telegram(monkeypatch):
+    monkeypatch.setattr(settings, "telegram_bot_token", "")
+    linked = _member("Sarah Chen", chat_id="42")
+    redis = await _start_round(monkeypatch, [linked])
+    assert await standup_state.get_convo(redis, linked.email) is not None
+    assert await standup_state.get_convo(redis, "42") is None

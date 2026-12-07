@@ -38,6 +38,19 @@ async def _deliver_to_member_webex(member: TeamMember, text: str) -> dict:
     return {"sent": True}
 
 
+async def _deliver_to_member(member: TeamMember, text: str) -> dict:
+    """DM where the member actually is: Telegram when linked, else Webex.
+
+    Must agree with the convo key ``StandupService.start_round`` arms (#106).
+    """
+    if settings.telegram_bot_token and member.telegram_chat_id:
+        await TelegramClient(settings.telegram_bot_token).send_message(
+            member.telegram_chat_id, text
+        )
+        return {"sent": True}
+    return await _deliver_to_member_webex(member, text)
+
+
 async def _send_question(round_id: str, member_id: str) -> dict:
     async with create_task_session() as session:
         result = await session.execute(
@@ -56,7 +69,7 @@ async def _send_question(round_id: str, member_id: str) -> dict:
         text = f"{_INTRO}\n\n👉 [Post your update here]({link}) — takes 30 seconds."
     else:
         text = f"{_INTRO}\n\n{QUESTIONS[STEPS[0]]}"
-    outcome = await _deliver_to_member_webex(member, text)
+    outcome = await _deliver_to_member(member, text)
     return {"round_id": round_id, "member_id": member_id, **outcome}
 
 
@@ -119,13 +132,7 @@ async def _nudge() -> dict:
             text = f"{_NUDGE}\n\n👉 [Post your update here]({link})"
         else:
             text = _NUDGE
-        if settings.telegram_bot_token and member.telegram_chat_id:
-            await TelegramClient(settings.telegram_bot_token).send_message(
-                member.telegram_chat_id, text
-            )
-            outcome = {"sent": True}
-        else:
-            outcome = await _deliver_to_member_webex(member, text)
+        outcome = await _deliver_to_member(member, text)
         if outcome.get("sent"):
             nudged += 1
         else:
