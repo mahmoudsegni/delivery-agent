@@ -359,38 +359,26 @@ async def approve_proposal(
     Raises:
         HTTPException: If proposal not found or in invalid state.
     """
-    result = await db.execute(
-        select(Proposal).where(Proposal.id == proposal_id)
-    )
-    proposal = result.scalar_one_or_none()
-
-    if proposal is None:
+    try:
+        proposal = await proposal_executor.apply_decision(
+            db,
+            proposal_id,
+            approve=True,
+            reason=request.reason if request else None,
+            reviewer=_reviewer(x_user_name),
+        )
+    except LookupError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Proposal not found: {proposal_id}",
         )
-
-    if proposal.state != "pending_review":
+    except ValueError as state:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot approve proposal in state: {proposal.state}. "
+            detail=f"Cannot approve proposal in state: {state}. "
                    f"Expected: pending_review",
         )
 
-    proposal.state = "approved"
-    proposal.reviewed_at = datetime.now(timezone.utc)
-    proposal.reviewed_by = _reviewer(x_user_name)
-
-    if request and request.reason:
-        proposal.execution_result = {
-            **(proposal.execution_result or {}), "approval_reason": request.reason,
-        }
-
-    # Approval does something: notify blocker owners / produce the ADO checklist / save the retro.
-    await proposal_executor.execute(proposal, proposal.reviewed_by, db)
-
-    await db.commit()
-    await db.refresh(proposal)
     await publish_event(_DECISION_INVALIDATION)
 
     logger.info(f"Approved proposal: {proposal_id}")
@@ -424,35 +412,26 @@ async def reject_proposal(
     Raises:
         HTTPException: If proposal not found or in invalid state.
     """
-    result = await db.execute(
-        select(Proposal).where(Proposal.id == proposal_id)
-    )
-    proposal = result.scalar_one_or_none()
-
-    if proposal is None:
+    try:
+        proposal = await proposal_executor.apply_decision(
+            db,
+            proposal_id,
+            approve=False,
+            reason=request.reason,
+            reviewer=_reviewer(x_user_name),
+        )
+    except LookupError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Proposal not found: {proposal_id}",
         )
-
-    if proposal.state != "pending_review":
+    except ValueError as state:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot reject proposal in state: {proposal.state}. "
+            detail=f"Cannot reject proposal in state: {state}. "
                    f"Expected: pending_review",
         )
 
-    proposal.state = "rejected"
-    proposal.reviewed_at = datetime.now(timezone.utc)
-    proposal.reviewed_by = _reviewer(x_user_name)
-
-    proposal.execution_result = {
-        **(proposal.execution_result or {}),
-        "rejection_reason": request.reason or "No reason provided",
-    }
-
-    await db.commit()
-    await db.refresh(proposal)
     await publish_event(_DECISION_INVALIDATION)
 
     logger.info(f"Rejected proposal: {proposal_id}")

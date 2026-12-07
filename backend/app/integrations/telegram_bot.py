@@ -14,6 +14,7 @@ Responsibilities:
 - ``/flow``          -> cycle time, throughput, aging WIP for the last 30 days (linked chats only).
 - ``/usage``         -> LLM token spend for the last 7 days, from the ledger (linked chats only).
 - ``/decisions``     -> what's waiting on you: the Command Center decision queue (linked chats only).
+- ``/approve <id> [reason]`` / ``/reject <id> <reason>`` -> decide one of those from chat (linked chats only).
 - ``/skip [reason]`` -> mark yourself out of the open standup round (no nudges, not missing).
 - ``/help``          -> list commands.
 - plain text          -> answer to the current standup question.
@@ -24,17 +25,21 @@ is just the transport loop + routing.
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, select
 
+from app.api.v1.agent import _DECISION_INVALIDATION
 from app.api.v1.dashboard import summarize_usage
-from app.api.v1.exec import DecisionItem, _utc, decision_items
+from app.api.v1.exec import DecisionItem, _summary, _utc, decision_items
 from app.config import settings
 from app.integrations import standup_state
 from app.integrations.telegram_client import TelegramClient
 from app.models.confidence import ConfidenceSnapshot
 from app.models.llm_call import LLMCall
+from app.models.proposal import Proposal
 from app.models.sprint import Sprint
 from app.schemas.dashboard import TeamLoadRow
 from app.services.agent_analysis_service import AgentAnalysisService
@@ -43,9 +48,11 @@ from app.services.brief_service import BriefService
 from app.services.confidence_service import ConfidenceService
 from app.services.dashboard_service import DashboardService
 from app.services.forecast_service import forecast
+from app.services.proposal_executor import apply_decision
 from app.services.sprint_service import SprintNotFoundError, SprintService
 from app.services.standup_service import StandupService
 from app.tasks.db import create_task_session
+from app.ws.publisher import publish_event
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -65,6 +72,8 @@ _HELP_TEXT = (
     "/groom — backlog hygiene: stale, unestimated, unassigned (no LLM needed)\n"
     "/usage — LLM spend, last 7 days\n"
     "/decisions — what's waiting on you: pending approvals, escalations first\n"
+    "/approve <id> [reason] — approve a pending proposal (ids come from /decisions)\n"
+    "/reject <id> <reason> — reject a pending proposal\n"
     "/skip <reason> — mark yourself out of today's standup\n"
     "/ask <question> — free-text Q&A over the live snapshot (remembers the last few turns)\n"
     "/reset — clear /ask conversation memory\n"
@@ -251,7 +260,11 @@ _TYPE_LABEL = {
 
 
 def _render_decisions(items: list[DecisionItem], base_url: str, now: datetime) -> str:
-    """Header counts pending_review; rows keep input order (escalations first)."""
+    """Header counts pending_review; rows keep input order (escalations first).
+
+    Pending rows carry the short ``#id`` that ``/approve`` and ``/reject`` take;
+    approved rows (a PR awaiting merge) are not decidable from chat, so no id.
+    """
     if not items:
         return "Nothing waiting on you 🎉"
     pending = sum(1 for d in items if d.state == "pending_review")
@@ -261,15 +274,68 @@ def _render_decisions(items: list[DecisionItem], base_url: str, now: datetime) -
         if d.created_at:
             hours = max(0, int((now - _utc(d.created_at)).total_seconds() // 3600))
             age = f" · {hours // 24}d" if hours >= 24 else f" · {hours}h"
+        short = f" #{d.id[:8]}" if d.state == "pending_review" else ""
         lines.append(
             f"{'⚠️ ' if d.escalated else ''}"
-            f"{_TYPE_LABEL.get(d.type, d.type.replace('_', ' '))} {d.summary[:120]}{age}"
+            f"{_TYPE_LABEL.get(d.type, d.type.replace('_', ' '))} {d.summary[:120]}{age}{short}"
         )
     if len(items) > _DECISION_CAP:
         lines.append(f"+{len(items) - _DECISION_CAP} more")
     if base_url:
-        lines.append(f"→ {base_url} — decide on the Proposals page")
+        lines.append(f"→ {base_url} — decide on the Proposals page or /approve|/reject <id>")
     return "\n".join(lines)[:4000]
+
+
+_DECISION_USAGE = {
+    "/approve": "Usage: /approve <id> [reason] — ids are listed by /decisions",
+    "/reject": "Usage: /reject <id> <reason>",
+}
+
+
+def _parse_decision(text: str) -> tuple[str, str, str] | None:
+    """``/approve #a1b2c3d4 ship it`` -> ``("approve", "a1b2c3d4", "ship it")``.
+
+    The id is the leading hex of a uuid (4–32 chars, case-insensitive, ``#``
+    optional). ``None`` when malformed; the caller answers with the usage line.
+    """
+    parts = text.split(maxsplit=2)
+    if len(parts) < 2:
+        return None
+    action = parts[0].split("@")[0].lstrip("/").lower()
+    short = parts[1].lstrip("#").lower()
+    reason = parts[2].strip() if len(parts) > 2 else ""
+    if action not in ("approve", "reject") or not re.fullmatch(r"[0-9a-f]{4,32}", short):
+        return None
+    if action == "reject" and not reason:
+        return None
+    return action, short, reason
+
+
+async def _decide_from_chat(session, text: str, command: str, reviewer: str) -> str:
+    """Resolve the short id against pending proposals, apply, publish, reply."""
+    parsed = _parse_decision(text)
+    if parsed is None:
+        return _DECISION_USAGE[command]
+    action, short, reason = parsed
+    rows = (
+        await session.execute(
+            select(Proposal).where(
+                Proposal.state == "pending_review",
+                cast(Proposal.id, String).startswith(short),
+            )
+        )
+    ).scalars().all()
+    if not rows:
+        return f"No pending proposal #{short} — run /decisions"
+    if len(rows) > 1:
+        return f"Ambiguous #{short} — use more characters"
+    summary = _summary(rows[0], None, None)  # the sentence /decisions showed
+    await apply_decision(
+        session, UUID(rows[0].id), approve=action == "approve", reason=reason, reviewer=reviewer
+    )
+    await publish_event(_DECISION_INVALIDATION)
+    verb = "✅ Approved" if action == "approve" else "🚫 Rejected"
+    return f"{verb} #{short} — {summary}"
 
 
 def _render_forecast(sprint: Sprint, payload: dict) -> str:
@@ -409,6 +475,12 @@ async def handle_update(update: dict, client: TelegramClient) -> None:
                         settings.app_public_url,
                         datetime.now(timezone.utc),
                     )
+            elif command in _DECISION_USAGE:
+                member = await service.member_for_chat(chat_id)
+                if member is None:
+                    reply = _LINK_HINT
+                else:
+                    reply = await _decide_from_chat(session, text, command, member.name)
             elif command == "/skip":
                 if await service.member_for_chat(chat_id) is None:
                     reply = _LINK_HINT

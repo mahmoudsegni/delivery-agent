@@ -26,8 +26,9 @@ Telegram.
   availability (`features/proposals`, `features/capacity`)
 - **Async standups over Telegram** — the bot asks, devs answer in chat,
   digests land in the team channel; on days the team does meet, paste the
-  call notes and each member confirms the pre-filled draft with ✅
-  (`features/standup`)
+  call notes and each member confirms the pre-filled draft with ✅;
+  approve or reject proposals from chat: /decisions lists them,
+  /approve|/reject decides (`features/standup`)
 - **Blocker & risk detection** — cross-references task state, history and
   standup answers to flag slipping work before it slips (`features/delivery`,
   `features/stream`)

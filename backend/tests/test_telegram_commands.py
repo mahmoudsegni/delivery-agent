@@ -7,6 +7,10 @@ stubbed at class level. Rendering runs for real on an in-memory Brief.
 
 from datetime import date, datetime, timedelta, timezone
 import json
+from types import SimpleNamespace
+from uuid import UUID
+
+import pytest
 
 from app.api.v1.exec import DecisionItem
 from app.config import settings
@@ -16,12 +20,14 @@ from app.integrations.telegram_bot import handle_update
 from app.models.brief import Brief
 from app.models.confidence import ConfidenceSnapshot
 from app.models.llm_call import LLMCall
+from app.models.proposal import Proposal
 from app.models.sprint import Sprint
 from app.models.standup import StandupEntry, StandupRound
 from app.schemas.dashboard import AgingItem, FlowBucket, FlowMetrics, StageWait, TeamLoadRow
 from app.services.agent_analysis_service import AgentAnalysisService
 from app.services.ask_service import AskService
 from app.services.brief_service import BriefService
+from app.services.proposal_executor import apply_decision
 from app.services.sprint_service import SprintNotFoundError
 from app.services.standup_service import AnswerResult, StandupService
 from app.models.team import TeamMember
@@ -996,10 +1002,10 @@ _NOW = datetime(2026, 12, 6, 12, tzinfo=timezone.utc)
 
 
 def _decision(
-    i, *, type="coding_pr", state="pending_review", escalated=False, hours=3, summary=None
+    i, *, id=None, type="coding_pr", state="pending_review", escalated=False, hours=3, summary=None
 ) -> DecisionItem:
     return DecisionItem(
-        id=str(i),
+        id=id or str(i),
         type=type,
         state=state,
         scope="project",
@@ -1018,8 +1024,8 @@ def test_decisions_rows_keep_order_with_escalation_flag_and_age():
     reply = telegram_bot._render_decisions(items, "", _NOW)
     assert reply.split("\n") == [
         "📥 2 waiting on you",
-        "⚠️ Stuck Review the AI pull request for 'Task 1' · 3h",
-        "PR Review the AI pull request for 'Task 2' · 2d",
+        "⚠️ Stuck Review the AI pull request for 'Task 1' · 3h #1",
+        "PR Review the AI pull request for 'Task 2' · 2d #2",
     ]
 
 
@@ -1029,7 +1035,7 @@ def test_decisions_counts_only_pending_and_caps_rows():
     lines = reply.split("\n")
     assert lines[0] == "📥 10 waiting on you"
     assert lines[-2] == "+2 more"
-    assert lines[-1] == "→ http://192.168.1.20:3002 — decide on the Proposals page"
+    assert lines[-1] == "→ http://192.168.1.20:3002 — decide on the Proposals page or /approve|/reject <id>"
     assert len(lines) == 11  # header + 8 rows + "+2 more" + footer
     assert "Task 8" not in reply and "Task 9" not in reply
 
@@ -1040,6 +1046,17 @@ def test_decisions_header_counts_only_pending():
     )
     assert reply.split("\n")[0] == "📥 1 waiting on you"
     assert "+0 more" not in reply
+
+
+def test_decisions_pending_rows_carry_short_id_approved_do_not():
+    reply = telegram_bot._render_decisions(
+        [_decision(1, id="a1b2c3d4-1234-4abc-8def-0123456789ab"), _decision(2, state="approved")],
+        "",
+        _NOW,
+    )
+    pending, approved = reply.split("\n")[1:]
+    assert pending.endswith(" #a1b2c3d4")
+    assert "#" not in approved
 
 
 def test_decisions_unknown_type_falls_back_and_truncates_summary():
@@ -1073,3 +1090,145 @@ async def test_decisions_unlinked_chat(monkeypatch):
 async def test_help_lists_decisions(monkeypatch):
     client, _ = await _run(monkeypatch, "/help")
     assert "/decisions" in client.sent[0][1]
+
+
+# ------------------------------------------------------------------
+# /approve + /reject (issue #101)
+# ------------------------------------------------------------------
+
+DECISION_MSG = {"type": "invalidate", "keys": [["agent-proposals"], ["decisions"]]}
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("/approve #A1B2C3D4 ship it", ("approve", "a1b2c3d4", "ship it")),
+        ("/reject a1b2c3d4 too risky now", ("reject", "a1b2c3d4", "too risky now")),
+        ("/approve a1b2c3d4", ("approve", "a1b2c3d4", "")),
+        ("/approve@northwind_bot a1b2c3d4", ("approve", "a1b2c3d4", "")),
+        ("/approve", None),  # no id
+        ("/reject a1b2c3d4", None),  # reject needs a reason
+        ("/approve xyz1", None),  # non-hex
+        ("/approve a1b", None),  # too short to be a uuid prefix
+        ("/approve a1b2c3d4-1234", None),  # a dashed uuid is not a short id
+    ],
+)
+def test_parse_decision(text, expected):
+    assert telegram_bot._parse_decision(text) == expected
+
+
+def _pending(i=1) -> Proposal:
+    return Proposal(
+        id=f"{i:08x}-1234-4abc-8def-0123456789ab",
+        type="scope_cut",
+        state="pending_review",
+        content={},
+        reasoning="Cut the loyalty batch · 2d",
+    )
+
+
+def _session_returning(rows):
+    class _Result:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return rows
+
+    return SimpleNamespace(execute=lambda stmt: _async(_Result()))
+
+
+def _db_guard(stmt):
+    raise AssertionError("this path must not reach the DB")
+
+
+async def _run_decide(monkeypatch, text, rows, *, member=True):
+    calls, published = [], []
+
+    async def _apply(session, proposal_id, *, approve, reason, reviewer):
+        calls.append(dict(approve=approve, reason=reason, reviewer=reviewer))
+
+    async def _publish(msg):
+        published.append(msg)
+
+    monkeypatch.setattr(telegram_bot, "apply_decision", _apply)
+    monkeypatch.setattr(telegram_bot, "publish_event", _publish)
+    client, _ = await _run(
+        monkeypatch, text, member=member, session=_session_returning(rows)
+    )
+    return client.sent[0][1], calls, published
+
+
+async def test_approve_from_chat_applies_decision_and_publishes(monkeypatch):
+    reply, calls, published = await _run_decide(monkeypatch, "/approve 00000001 ship it", [_pending()])
+    assert calls == [dict(approve=True, reason="ship it", reviewer="Sarah Chen")]
+    assert published == [DECISION_MSG]
+    assert reply == "✅ Approved #00000001 — Cut the loyalty batch · 2d"
+
+
+async def test_reject_from_chat_stores_reason(monkeypatch):
+    reply, calls, published = await _run_decide(
+        monkeypatch, "/reject #00000001 too risky", [_pending()]
+    )
+    assert calls == [dict(approve=False, reason="too risky", reviewer="Sarah Chen")]
+    assert published == [DECISION_MSG]
+    assert reply == "🚫 Rejected #00000001 — Cut the loyalty batch · 2d"
+
+
+async def test_decide_from_chat_no_match_or_ambiguous(monkeypatch):
+    reply, calls, published = await _run_decide(monkeypatch, "/approve 00000001", [])
+    assert reply == "No pending proposal #00000001 — run /decisions"
+    reply, calls, published = await _run_decide(
+        monkeypatch, "/approve 0000", [_pending(1), _pending(2)]
+    )
+    assert reply == "Ambiguous #0000 — use more characters"
+    assert calls == [] and published == []
+
+
+async def test_decide_from_chat_malformed_shows_usage(monkeypatch):
+    guard = SimpleNamespace(execute=_db_guard)
+    client, _ = await _run(monkeypatch, "/approve", session=guard)
+    assert client.sent[0][1] == "Usage: /approve <id> [reason] — ids are listed by /decisions"
+    client, _ = await _run(monkeypatch, "/reject 00000001", session=guard)
+    assert client.sent[0][1] == "Usage: /reject <id> <reason>"
+
+
+async def test_decide_from_chat_unlinked_chat(monkeypatch):
+    client, _ = await _run(
+        monkeypatch, "/approve 00000001", member=False, session=SimpleNamespace(execute=_db_guard)
+    )
+    assert "/start <code>" in client.sent[0][1]
+
+
+async def test_help_lists_decide_commands(monkeypatch):
+    client, _ = await _run(monkeypatch, "/help")
+    assert "/approve <id> [reason]" in client.sent[0][1]
+    assert "/reject <id> <reason>" in client.sent[0][1]
+
+
+class _DecisionSession:
+    def __init__(self, proposal):
+        self.proposal = proposal
+
+    async def execute(self, stmt):
+        return SimpleNamespace(scalar_one_or_none=lambda: self.proposal)
+
+    async def commit(self):
+        pass
+
+    async def refresh(self, obj):
+        pass
+
+
+async def test_apply_decision_records_reviewer_and_guards_state():
+    p = _pending()
+    session = _DecisionSession(p)
+    out = await apply_decision(
+        session, UUID(p.id), approve=False, reason=None, reviewer="Sarah Chen"
+    )
+    assert out is p and p.state == "rejected" and p.reviewed_by == "Sarah Chen"
+    assert p.execution_result == {"rejection_reason": "No reason provided"}
+    with pytest.raises(ValueError):
+        await apply_decision(session, UUID(p.id), approve=True, reason=None, reviewer="x")
+    with pytest.raises(LookupError):
+        await apply_decision(_DecisionSession(None), UUID(p.id), approve=True, reason=None, reviewer="x")

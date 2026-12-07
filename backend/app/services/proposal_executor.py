@@ -12,6 +12,10 @@ Azure DevOps is read-only for this deployment (PUSH_ENABLED=false), so
 - scope_cut: produces the move-out checklist for the items proposed to defer
   (same read-only rule as sprint_planning — nothing moves in ADO from here).
 
+``apply_decision`` is the one pending_review -> approved/rejected transition;
+the REST routes and the Telegram ``/approve`` / ``/reject`` commands both go
+through it so ``decisions.csv`` and the Command Center always know who decided.
+
 Every outcome (sent / skipped / failed, per person) lands in
 ``execution_result`` so the audit trail shows exactly what happened.
 """
@@ -124,6 +128,44 @@ async def _save_retro(proposal: Proposal, db: AsyncSession | None) -> dict[str, 
         return {"action": "save_retro", "saved": False, "note": "sprint not found"}
     sprint.retrospective_notes = markdown
     return {"action": "save_retro", "saved": True, "sprint_id": str(sprint_id), "chars": len(markdown)}
+
+
+async def apply_decision(
+    db: AsyncSession, proposal_id: UUID, *, approve: bool, reason: str | None, reviewer: str
+) -> Proposal:
+    """Approve or reject a pending proposal, attributed to ``reviewer``.
+
+    Raises LookupError (unknown id) or ValueError(current state); each caller
+    maps those to its own 404 / 400. Publishing the live-update event stays
+    with the caller.
+    """
+    proposal = (
+        await db.execute(select(Proposal).where(Proposal.id == proposal_id))
+    ).scalar_one_or_none()
+    if proposal is None:
+        raise LookupError(str(proposal_id))
+    if proposal.state != "pending_review":
+        raise ValueError(proposal.state)
+
+    proposal.reviewed_at = datetime.now(timezone.utc)
+    proposal.reviewed_by = reviewer
+    if approve:
+        proposal.state = "approved"
+        if reason:
+            proposal.execution_result = {
+                **(proposal.execution_result or {}), "approval_reason": reason,
+            }
+        # Approval does something: notify blocker owners / produce the ADO checklist / save the retro.
+        await execute(proposal, reviewer, db)
+    else:
+        proposal.state = "rejected"
+        proposal.execution_result = {
+            **(proposal.execution_result or {}),
+            "rejection_reason": reason or "No reason provided",
+        }
+    await db.commit()
+    await db.refresh(proposal)
+    return proposal
 
 
 async def execute(proposal: Proposal, approver: str, db: AsyncSession | None = None) -> None:
