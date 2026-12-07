@@ -178,11 +178,13 @@ about the sprint instead of opening the dashboard:
 claude mcp add --transport http delivery-agent http://localhost:8002/mcp
 ```
 
-Six tools, all thin reads over the same services the REST API uses:
+Eight tools, all thin reads over the same services the REST API uses:
 `delivery_snapshot` (stream health, confidence trend, active sprint, latest
 standup, pending proposals — one call), `backlog`, `sprints`, `forecast`
-(Monte Carlo completion odds), `grooming` (backlog-hygiene counts), and
-`flow` (cycle time, throughput, stage waits). No writes, no LLM key needed. On deployments
+(Monte Carlo completion odds), `grooming` (backlog-hygiene counts),
+`flow` (cycle time, throughput, stage waits), `review_aging` (how long
+decisions sit, agent vs human), and `decisions` (what is waiting on a human
+right now, escalations first — so the agent can nudge you). No writes, no LLM key needed. On deployments
 with `PASSCODE` set, MCP is gated off until token auth lands — run without a
 passcode (local/self-host) to use it.
 

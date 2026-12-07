@@ -15,6 +15,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy import select
 
+from app.api.v1.exec import DecisionItem, _utc, decision_items
 from app.database import async_session_maker
 from app.models.proposal import Proposal
 from app.schemas.sprint import SprintResponse
@@ -32,8 +33,9 @@ server = MCPServer(
         "Read-only access to this team's delivery data: the live snapshot "
         "the morning brief is written from, the backlog, sprints, Monte "
         "Carlo completion forecasts, backlog-grooming hygiene, flow "
-        "metrics (cycle time, throughput, aging WIP), and review-queue "
-        "aging (how long decisions sit, agent vs human). Call "
+        "metrics (cycle time, throughput, aging WIP), review-queue aging "
+        "(how long decisions sit, agent vs human), and the decision queue "
+        "(which decisions are waiting on a human right now). Call "
         "delivery_snapshot first — it usually answers 'what's going on' "
         "in one shot."
     ),
@@ -161,6 +163,38 @@ async def review_aging() -> str:
             select(Proposal.created_by_agent, Proposal.state, Proposal.created_at, Proposal.reviewed_at)
         )
         return json.dumps(proposal_aging(rows))
+
+
+def _decision_row(d: DecisionItem, now: datetime) -> dict:
+    """One queue row for a coding agent: what and how old, never the reasoning."""
+    age = (
+        None
+        if d.created_at is None
+        else max(0, int((now - _utc(d.created_at)).total_seconds() // 3600))
+    )
+    return {
+        "id": d.id,
+        "type": d.type,
+        "state": d.state,
+        "escalated": d.escalated,
+        "summary": d.summary,
+        "age_hours": age,
+        "task_id": d.task_id,
+        "task_title": d.task_title,
+        "pr_url": d.pr_url,
+        "run_status": d.run_status,
+    }
+
+
+@server.tool()
+async def decisions(limit: int = 20) -> str:
+    """Decisions waiting on a human, escalations first: id, type, summary, age
+    — the Command Center queue. Read-only; the human decides on the Proposals
+    page. Answers 'what is stuck on me?'."""
+    async with async_session_maker() as db:
+        items = await decision_items(db)
+    now = datetime.now(timezone.utc)
+    return json.dumps([_decision_row(d, now) for d in items[: min(max(limit, 1), 50)]])
 
 
 # ponytail: DNS-rebinding protection off — same posture as the REST API

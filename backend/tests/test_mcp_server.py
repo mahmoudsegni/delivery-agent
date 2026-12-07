@@ -1,5 +1,5 @@
 """MCP endpoint contract (#16): the mounted Streamable HTTP app answers a
-real JSON-RPC handshake and exposes the seven read-only tools.
+real JSON-RPC handshake and exposes the eight read-only tools.
 
 No DB, no network (test_forecast philosophy): we drive the full FastAPI app
 in-process — through the /mcp mount and its lifespan — and only exercise
@@ -67,4 +67,25 @@ def test_mcp_mount_handshake_and_tool_registry():
         "grooming",
         "flow",
         "review_aging",
+        "decisions",
     }
+
+
+def test_decision_row_carries_age_not_reasoning():
+    """The MCP queue row is what + how old; reasoning and confidence stay out."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.api.v1.exec import DecisionItem
+    from app.mcp_server import _decision_row
+
+    now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    base = dict(
+        id="p1", type="retro_digest", state="pending_review", scope="sprint",
+        escalated=True, summary="Retro digest", reasoning="long LLM text",
+    )
+    assert _decision_row(DecisionItem(**base, created_at=now - timedelta(hours=30)), now) == {
+        "id": "p1", "type": "retro_digest", "state": "pending_review", "escalated": True,
+        "summary": "Retro digest", "age_hours": 30, "task_id": None, "task_title": None,
+        "pr_url": None, "run_status": None,
+    }
+    assert _decision_row(DecisionItem(**base), now)["age_hours"] is None
