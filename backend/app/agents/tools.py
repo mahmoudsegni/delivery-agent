@@ -139,12 +139,11 @@ class DatabaseTools:
             result = await self.db.execute(
                 select(Sprint).where(Sprint.id == sprint_id)
             )
+            sprint = result.scalar_one_or_none()
         else:
-            result = await self.db.execute(
-                select(Sprint).where(Sprint.status == "active").limit(1)
-            )
+            from app.services.sprint_service import SprintService  # circular at module level
 
-        sprint = result.scalar_one_or_none()
+            sprint = await SprintService(self.db).get_active_sprint()
 
         if not sprint:
             return {"error": "No active sprint found", "sprint_id": sprint_id}

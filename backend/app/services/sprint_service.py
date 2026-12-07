@@ -353,9 +353,16 @@ class SprintService:
         return sprint
 
     async def get_active_sprint(self) -> Sprint | None:
-        """Get the currently active sprint."""
+        """The active sprint: the most recently started one when streams run in parallel.
+
+        Per-stream work resolves through stream rollups or an explicit
+        sprint_id, never through here.
+        """
         result = await self.db.execute(
-            select(Sprint).where(Sprint.status == "active").limit(1)
+            select(Sprint)
+            .where(Sprint.status == "active")
+            .order_by(Sprint.start_date.desc(), Sprint.end_date.desc())
+            .limit(1)
         )
         return result.scalar_one_or_none()
 

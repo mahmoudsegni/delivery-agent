@@ -43,7 +43,7 @@ from app.services.brief_service import BriefService
 from app.services.confidence_service import ConfidenceService
 from app.services.dashboard_service import DashboardService
 from app.services.forecast_service import forecast
-from app.services.sprint_service import SprintNotFoundError
+from app.services.sprint_service import SprintNotFoundError, SprintService
 from app.services.standup_service import StandupService
 from app.tasks.db import create_task_session
 
@@ -118,11 +118,7 @@ _TEAM_ROW_CAP = 20
 
 async def _fetch_team_load(session) -> list[TeamLoadRow] | None:
     """Per-member load for the active sprint; None when no sprint is active."""
-    sprint = (
-        await session.execute(
-            select(Sprint).where(Sprint.status == "active").limit(1)
-        )
-    ).scalar_one_or_none()
+    sprint = await SprintService(session).get_active_sprint()
     if sprint is None:
         return None
     return await DashboardService(session).team_load(sprint.id)
@@ -336,14 +332,7 @@ async def handle_update(update: dict, client: TelegramClient) -> None:
                 if await service.member_for_chat(chat_id) is None:
                     reply = _LINK_HINT
                 else:
-                    sprint = (
-                        await session.execute(
-                            select(Sprint)
-                            .where(Sprint.status == "active")
-                            .order_by(Sprint.end_date.desc())
-                            .limit(1)
-                        )
-                    ).scalar_one_or_none()
+                    sprint = await SprintService(session).get_active_sprint()
                     if sprint is None:
                         reply = "No active sprint to forecast."
                     else:

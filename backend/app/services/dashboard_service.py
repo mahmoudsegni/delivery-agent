@@ -62,6 +62,7 @@ from app.schemas.dashboard import (
 )
 from app.services.agent_analysis_service import CONTAINER_TYPES
 from app.services.confidence_service import ConfidenceService
+from app.services.sprint_service import SprintService
 from app.services.team_service import WORKDAY_HOURS, absent_workdays, sprint_absences
 
 # An item counts as stale after this long without a change. Matches the
@@ -223,14 +224,9 @@ class DashboardService:
     # ------------------------------------------------------------------
 
     async def _resolve_sprint(self, sprint_id: str | None) -> Sprint | None:
-        stmt = select(Sprint)
-        if sprint_id:
-            stmt = stmt.where(Sprint.id == sprint_id)
-        else:
-            stmt = stmt.where(Sprint.status == "active").order_by(
-                Sprint.start_date.desc()
-            )
-        result = await self.db.execute(stmt.limit(1))
+        if not sprint_id:
+            return await SprintService(self.db).get_active_sprint()
+        result = await self.db.execute(select(Sprint).where(Sprint.id == sprint_id))
         return result.scalar_one_or_none()
 
     async def sprint_dashboard(self, sprint_id: str | None = None) -> SprintDashboard | None:
