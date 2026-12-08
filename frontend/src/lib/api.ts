@@ -250,6 +250,14 @@ export async function submitStandup(
   }));
 }
 
+export interface StandupTranscriptResult { drafted: string[]; unresolved: string[]; skipped: string[] }
+
+export async function ingestStandupTranscript(roundId: string, text: string): Promise<StandupTranscriptResult> {
+  return json(await apiFetch(`/api/v1/standup/rounds/${roundId}/transcript`, {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ text }),
+  }));
+}
+
 // ---- Coding agent (dispatch from the authoring form) ----
 export async function dispatchCodingAgent(
   taskId: string, repository?: string | null,

@@ -1,11 +1,12 @@
-import { useState, type ReactNode } from 'react';
+import { useState, useRef, type ReactNode } from 'react';
 import {
   Target, AlertTriangle, Rocket, Sun, Zap, History, X, Clock, Users, Lightbulb,
   ListChecks, CheckSquare, FileText, Check, Sparkles, TrendingUp, Bug, ClipboardList,
   MessageSquare, ChevronDown, Timer, Bot, ExternalLink, Link2,
 } from 'lucide-react';
 import { getMemberInfo, errMsg, type AgentStep } from '../../lib/helpers';
-import { apiFetch, runAnalysis, type StandupBlocker, type StandupRound, type StandupSummary } from '../../lib/api';
+import { apiFetch, runAnalysis, ingestStandupTranscript, type StandupBlocker, type StandupRound, type StandupSummary } from '../../lib/api';
+import { formatTranscriptResult } from '../../lib/standupTranscript';
 import type { BlockerReport, ReleaseReport, SprintPlanReport } from '../../types';
 import { ActivityFeed } from './ActivityFeed';
 import { AgentCard, type AgentAction } from './AgentCard';
@@ -69,6 +70,10 @@ export function AgentPage() {
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [standupLink, setStandupLink] = useState<{ roundId: string; url: string } | null>(null);
+  const [notes, setNotes] = useState('');
+  const [notesBusy, setNotesBusy] = useState(false);
+  // The live standup feed: the poll loop and the transcript pre-fill both push here, then setSteps([...]).
+  const stepsRef = useRef<AgentStep[]>([]);
   const [closeRequested, setCloseRequested] = useState(false);
 
   const toggleSection = (section: string) => {
@@ -140,7 +145,7 @@ export function AgentPage() {
     setAiError(null);
     setCloseRequested(false);
 
-    const allSteps: AgentStep[] = [{ type: 'sending', message: 'Opening a standup round…' }];
+    const allSteps = (stepsRef.current = [{ type: 'sending', message: 'Opening a standup round…' }]);
     setSteps([...allSteps]);
 
     let roundId: string;
@@ -160,7 +165,7 @@ export function AgentPage() {
 
     const url = `${window.location.origin}/?standup=${roundId}`;
     setStandupLink({ roundId, url });
-    allSteps.push({ type: 'sending', message: `Standup open for ${expected} team member(s). Share the link above — people with a Webex email also get it as a DM.` });
+    allSteps.push({ type: 'sending', message: `Standup open for ${expected} team member(s). Share the link above — people linked on Telegram (or with a Webex email) also get it as a DM.` });
     setSteps([...allSteps]);
 
     // Rounds auto-close after the server cutoff (30 min by default); poll a bit longer.
@@ -216,6 +221,21 @@ export function AgentPage() {
     if (!standupLink) return;
     setCloseRequested(true);
     await apiFetch(`/api/v1/standup/rounds/${standupLink.roundId}/close`, { method: 'POST' }).catch(() => null);
+  };
+
+  const prefillFromNotes = async () => {
+    if (!standupLink || !notes.trim()) return;
+    setNotesBusy(true);
+    try {
+      const result = await ingestStandupTranscript(standupLink.roundId, notes.trim());
+      stepsRef.current.push({ type: 'sending', message: formatTranscriptResult(result) });
+      setSteps([...stepsRef.current]);
+      setNotes('');
+    } catch (err) {
+      setAiError(`Could not pre-fill from notes: ${errMsg(err, 'unknown error')}`);
+    } finally {
+      setNotesBusy(false);
+    }
   };
 
   const runAgent = (type: string) => {
@@ -293,6 +313,18 @@ export function AgentPage() {
               <button className="btn btn-primary" disabled={closeRequested} onClick={closeStandupNow}>
                 {closeRequested ? 'Closing…' : 'Close & summarize now'}
               </button>
+              <div style={{ flexBasis: '100%', display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                <textarea
+                  className="form-textarea"
+                  style={{ flex: 1, minHeight: 64 }}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Paste the call's notes / meeting transcript — members confirm the draft in Telegram"
+                />
+                <button className="btn btn-secondary" disabled={notesBusy || !notes.trim()} onClick={prefillFromNotes}>
+                  {notesBusy ? 'Drafting…' : 'Pre-fill from notes'}
+                </button>
+              </div>
             </div>
           )}
 
