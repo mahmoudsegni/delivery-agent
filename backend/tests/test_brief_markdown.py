@@ -71,6 +71,10 @@ def test_decided_section_renders_only_when_present():
         assert "Decided" not in out
 
 
+def test_to_slack_text_rewrites_links_and_bold():
+    assert BriefService.to_slack_text("**Title** · [Dashboard](http://x)") == "*Title* · <http://x|Dashboard>"
+
+
 class _FakeResult:
     def __init__(self, obj):
         self._obj = obj

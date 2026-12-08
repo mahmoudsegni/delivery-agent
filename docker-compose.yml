@@ -64,6 +64,9 @@ x-backend-env: &backend-env
   # Test mode: all Webex messages go to this address only
   WEBEX_REDIRECT_TO: ${WEBEX_REDIRECT_TO:-}
   WEBEX_LIVE: ${WEBEX_LIVE:-false}
+  # Slack bot: morning brief to one channel (fail-closed like Webex)
+  SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
+  SLACK_LIVE: ${SLACK_LIVE:-false}
   # Coding agent + Azure Repos (backend constructs the agent + serves repo endpoints)
   CODING_AGENT_PROVIDER: ${CODING_AGENT_PROVIDER:-mock}
   # Guardrails — the agent's authority is bounded
@@ -87,6 +90,7 @@ x-backend-env: &backend-env
   # Executive layer: brief push target + autopilot env-seeded defaults
   TELEGRAM_BRIEF_CHAT_ID: ${TELEGRAM_BRIEF_CHAT_ID:-}
   WEBEX_BRIEF_TARGETS: ${WEBEX_BRIEF_TARGETS:-}
+  SLACK_BRIEF_CHANNEL: ${SLACK_BRIEF_CHANNEL:-}
   AUTOPILOT_DEFAULT_MODE: ${AUTOPILOT_DEFAULT_MODE:-auto}
   AUTOPILOT_DAILY_LIMIT: ${AUTOPILOT_DAILY_LIMIT:-5}
   AUTOPILOT_STALE_TASK_DAYS: ${AUTOPILOT_STALE_TASK_DAYS:-3}

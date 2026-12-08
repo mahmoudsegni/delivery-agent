@@ -177,6 +177,14 @@ class Settings(BaseSettings):
     webex_live: bool = False
 
     # ------------------------------------------------------------------
+    # Slack bot — morning brief to a channel (raw httpx, no SDK)
+    # ------------------------------------------------------------------
+    slack_bot_token: str = ""        # xoxb-… ; scope chat:write
+    slack_brief_channel: str = ""    # channel id (C…) that receives the morning brief
+    # Fail-closed like webex_live: every send is blocked until deliberately true.
+    slack_live: bool = False
+
+    # ------------------------------------------------------------------
     # Release-confidence trend
     # ------------------------------------------------------------------
     # Daily job that snapshots per-sprint confidence (celery-beat crontab, UTC).

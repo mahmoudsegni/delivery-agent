@@ -113,7 +113,7 @@ approval UI, board, and analytics work without one.
 |---|---|
 | Backend | FastAPI · SQLAlchemy 2 (async) · Alembic · Celery (worker + beat) · PostgreSQL · Redis |
 | Frontend | React 18 · TypeScript · Vite · Tailwind |
-| Bot | Telegram (aiogram) — standups, digests, approvals |
+| Bot | Telegram (aiogram) — standups, digests, approvals · Slack + Webex (brief) |
 | Sync | Azure DevOps Server / TFS REST API, offline-tolerant |
 | Agent | LLM with tool calling, deterministic fallbacks when offline |
 
@@ -171,6 +171,9 @@ everything else — the shared `x-backend-env` anchor in `docker-compose.yml`
 passes them to every backend service, and `tests/test_env_drift.py` keeps that
 list complete.
 
+Chat transports: Telegram = standups + commands; Slack and Webex = morning brief
+(`SLACK_*` / `WEBEX_*`, fail-closed until `*_LIVE=true`).
+
 ### MCP server
 
 The backend exposes a read-only [Model Context Protocol](https://modelcontextprotocol.io)
@@ -196,7 +199,7 @@ passcode (local/self-host) to use it.
 - [x] GitHub Issues provider (dogfooded on this repo's own issues)
 - [x] Jira + Linear providers (see Integrations above)
 - [x] Read-only MCP server at `/mcp` (Claude/Cursor: snapshot, backlog, sprints, forecast)
-- [ ] Slack adapter alongside Telegram
+- [x] Slack adapter alongside Telegram — morning brief; DMs + inbound tracked separately
 - [ ] Demo mode with pre-recorded agent sessions (no LLM key needed)
 - [ ] Self-host quickscript + Helm chart
 

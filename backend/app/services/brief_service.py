@@ -9,6 +9,7 @@ beat job and the "generate now" button never duplicate a day's brief.
 
 import json
 import logging
+import re
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -305,6 +306,11 @@ class BriefService:
             lines.append(narrative)
 
         return "\n".join(lines)[:_WEBEX_MAX_CHARS]
+
+    @staticmethod
+    def to_slack_text(webex_markdown: str) -> str:
+        """Slack mrkdwn from the Webex brief text: [label](url) → <url|label>, **bold** → *bold*."""
+        return re.sub(r"\[([^\]]+)\]\((\S+?)\)", r"<\2|\1>", webex_markdown).replace("**", "*")
 
     # ------------------------------------------------------------------
     # Plain markdown export (wiki/status-doc pasting — no transport cap)
