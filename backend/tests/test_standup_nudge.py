@@ -169,6 +169,8 @@ async def test_nudge_prefers_telegram_for_linked_chats(monkeypatch):
     assert [c for c, _ in tg_sent] == ["42"]
     assert "closes in ~15 minutes" in tg_sent[0][1]
     assert f"/?standup={round_.id}&member={linked.id}" in tg_sent[0][1]
+    assert "](" not in tg_sent[0][1]  # #109: no raw Webex markdown on Telegram
+    assert "Post your update here: " in tg_sent[0][1]
     assert len(wx_sent) == 1  # unlinked member falls back to webex
 
 
@@ -180,6 +182,7 @@ async def test_send_question_still_routes_through_webex_helper(monkeypatch):
         sent.append((m.email, text))
         return {"sent": True}
 
+    monkeypatch.setattr(settings, "app_public_url", "http://lan:3002/")
     monkeypatch.setattr(standup_tasks, "create_task_session", lambda: _fake_ctx(
         [FakeResult(scalar=member)]
     ))
@@ -187,10 +190,13 @@ async def test_send_question_still_routes_through_webex_helper(monkeypatch):
     result = await standup_tasks._send_question("r1", member.id)
     assert result == {"round_id": "r1", "member_id": member.id, "sent": True}
     assert sent and sent[0][0] == member.email
+    # Webex speaks Markdown — the link syntax must survive (#109)
+    assert "[Post your update here](" in sent[0][1]
 
 
 async def test_send_question_prefers_telegram_for_linked_chats(monkeypatch):
     monkeypatch.setattr(settings, "telegram_bot_token", "t")
+    monkeypatch.setattr(settings, "app_public_url", "http://lan:3002/")
     RecordingTelegram.sent = []
     wx_sent = []
 
@@ -207,7 +213,9 @@ async def test_send_question_prefers_telegram_for_linked_chats(monkeypatch):
     result = await standup_tasks._send_question("r1", linked.id)
     assert result["sent"] is True
     assert [c for c, _ in RecordingTelegram.sent] == ["42"]  # the first question too
-    assert "What did you complete" in RecordingTelegram.sent[0][1]
+    text = RecordingTelegram.sent[0][1]
+    assert "](" not in text and "Post your update here: " in text  # #109
+    assert f"/?standup=r1&member={linked.id}" in text
     assert not wx_sent
 
 

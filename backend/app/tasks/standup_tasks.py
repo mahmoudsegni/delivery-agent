@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 
 from celery import Task
 from sqlalchemy import select
@@ -44,6 +45,11 @@ async def _deliver_to_member(member: TeamMember, text: str) -> dict:
     Must agree with the convo key ``StandupService.start_round`` arms (#106).
     """
     if settings.telegram_bot_token and member.telegram_chat_id:
+        # TelegramClient sends no parse_mode: Webex link syntax would render
+        # raw. Bare URLs auto-link in every Telegram client.
+        # ponytail: regex over two static strings — lift into a shared
+        # notify.to_telegram_plain(text) if a third site appears (#107).
+        text = re.sub(r"\[([^\]]+)\]\((\S+)\)", r"\1: \2", text)
         await TelegramClient(settings.telegram_bot_token).send_message(
             member.telegram_chat_id, text
         )
