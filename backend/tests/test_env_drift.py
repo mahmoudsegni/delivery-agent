@@ -24,6 +24,7 @@ service_keys = set(re.findall(r"^\s+([A-Z_]+):\s", services, re.M))
 PER_SERVICE_ONLY = {
     "passcode",
     "ics_token",
+    "mcp_token",
     "claude_code_oauth_token",
     "claude_code_model",
     "claude_code_timeout_seconds",

@@ -73,11 +73,8 @@ app.include_router(v1_router, prefix="/api/v1")
 
 # Read-only MCP endpoint for Claude/Cursor (#16): POST /mcp.
 # Mounted at "/" AFTER all API routes, with the transport's own path at
-# "/mcp" — the exact URL MCP clients expect, no redirect dance.
-# ponytail: no MCP auth story yet — the passcode gate above covers /mcp on
-# exposed deployments (MCP clients can't do the cookie unlock), so MCP works
-# where PASSCODE is unset (local/self-host). Add token auth if it needs to
-# go public.
+# "/mcp" — the exact URL MCP clients expect, no redirect dance. Behind the
+# passcode gate, /mcp is unlocked by MCP_TOKEN (see the gate below).
 app.mount("/", mcp_server.http_app)
 
 
@@ -104,6 +101,12 @@ async def passcode_gate(request: Request, call_next):
             and secrets.compare_digest(
                 request.query_params.get("token", ""), settings.ics_token
             )
+        ):
+            return await call_next(request)
+        # MCP clients can't do the cookie unlock: a shared bearer token exempts
+        # /mcp only. A wrong token falls through to the 401 + rate limiter.
+        if settings.mcp_token and path == "/mcp" and secrets.compare_digest(
+            request.headers.get("Authorization", ""), f"Bearer {settings.mcp_token}"
         ):
             return await call_next(request)
         if not passcode_ok(

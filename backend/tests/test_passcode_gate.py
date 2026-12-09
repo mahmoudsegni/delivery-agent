@@ -181,3 +181,41 @@ def test_websocket_guesses_are_also_limited(client):
             pass
     finally:
         settings.passcode = ""
+
+
+# --- MCP_TOKEN exempts /mcp only (issue #113) ------------------------------
+
+
+def test_mcp_bearer_token_unlocks_the_gate(client):
+    settings.passcode, settings.mcp_token = "sesame", "t0k"
+    try:
+        right = {"Authorization": "Bearer t0k"}
+        assert client.post("/mcp").status_code == 401
+        assert client.post("/mcp", headers={"Authorization": "Bearer nope"}).status_code == 401
+        # Token is /mcp-only: everything else still needs the cookie.
+        assert client.get("/docs", headers=right).status_code == 401
+        # Reached the MCP app: without the lifespan its transport raises (session
+        # manager not running) instead of answering — the real handshake through
+        # the gate lives in test_mcp_server, which already runs the lifespan.
+        with pytest.raises(RuntimeError):  # "Task group is not initialized"
+            client.post("/mcp", headers=right)
+    finally:
+        settings.passcode, settings.mcp_token = "", ""
+
+
+def test_mcp_token_empty_means_no_exemption(client):
+    settings.passcode, settings.mcp_token = "sesame", ""
+    try:
+        assert client.post("/mcp", headers={"Authorization": "Bearer "}).status_code == 401
+    finally:
+        settings.passcode = ""
+
+
+def test_wrong_mcp_tokens_are_rate_limited(client):
+    settings.passcode, settings.mcp_token = "sesame", "t0k"
+    try:
+        for _ in range(5):
+            client.post("/mcp", headers={"Authorization": "Bearer nope"})
+        assert client.post("/mcp", headers={"Authorization": "Bearer t0k"}).status_code == 429
+    finally:
+        settings.passcode, settings.mcp_token = "", ""

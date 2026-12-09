@@ -190,9 +190,9 @@ standup, pending proposals — one call), `backlog`, `sprints`, `forecast`
 (Monte Carlo completion odds), `grooming` (backlog-hygiene counts),
 `flow` (cycle time, throughput, stage waits), `review_aging` (how long
 decisions sit, agent vs human), and `decisions` (what is waiting on a human
-right now, escalations first — so the agent can nudge you). No writes, no LLM key needed. On deployments
-with `PASSCODE` set, MCP is gated off until token auth lands — run without a
-passcode (local/self-host) to use it.
+right now, escalations first — so the agent can nudge you). No writes, no LLM key needed. With
+`PASSCODE` set, set `MCP_TOKEN` too and add the header:
+`claude mcp add --transport http --header "Authorization: Bearer <MCP_TOKEN>" delivery-agent https://<host>/mcp`.
 
 ## Roadmap
 

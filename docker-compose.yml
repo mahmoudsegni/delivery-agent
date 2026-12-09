@@ -180,6 +180,7 @@ services:
       # Optional passcode gate for exposed deployments (issue #8)
       PASSCODE: ${PASSCODE:-}
       ICS_TOKEN: ${ICS_TOKEN:-}
+      MCP_TOKEN: ${MCP_TOKEN:-}
     volumes:
       - ./backend:/app
       - ./.tfs-dump:/dump:ro

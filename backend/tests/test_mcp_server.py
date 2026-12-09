@@ -12,6 +12,7 @@ import json
 
 import httpx
 
+from app.config import settings
 from app.main import app
 
 INIT = {
@@ -54,7 +55,21 @@ async def _drive() -> list[str]:
                 "/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=headers
             )
             assert r.status_code == 200, r.text
-            return [t["name"] for t in parse_sse(r.text)["result"]["tools"]]
+            names = [t["name"] for t in parse_sse(r.text)["result"]["tools"]]
+            # Same initialize through the passcode gate, unlocked by MCP_TOKEN
+            # (issue #113). Fresh headers: a second initialize must not carry
+            # the first session's id.
+            settings.passcode, settings.mcp_token = "sesame", "t0k"
+            try:
+                r = await c.post(
+                    "/mcp",
+                    json=INIT,
+                    headers={"Accept": headers["Accept"], "Authorization": "Bearer t0k"},
+                )
+                assert r.status_code == 200 and "serverInfo" in r.text, r.text
+            finally:
+                settings.passcode, settings.mcp_token = "", ""
+            return names
 
 
 def test_mcp_mount_handshake_and_tool_registry():
