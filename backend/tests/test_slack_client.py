@@ -1,4 +1,4 @@
-"""Pure tests for the Slack Web API client (issue #110).
+"""Pure tests for the Slack Web API client (issues #110, #111).
 
 Same philosophy as test_groq_retry: no network, no DB — ``httpx.MockTransport``
 records every call and answers with a queued response.
@@ -13,8 +13,12 @@ from app.config import settings
 from app.integrations.slack_client import SlackClient, SlackError, SlackRecipientError
 
 
-def mount(monkeypatch, *, live=True, reply=None):
-    """A client on a recording transport; ``live`` flips the fail-closed gate."""
+def mount(monkeypatch, *, live=True, reply=None, by_path=None):
+    """A client on a recording transport; ``live`` flips the fail-closed gate.
+
+    ``by_path`` answers per method (keyed by the last URL segment) and falls
+    back to ``reply`` / the default, so single-call tests stay one-liners.
+    """
     monkeypatch.setattr(settings, "slack_live", live)
     calls: list[dict] = []
 
@@ -25,7 +29,9 @@ def mount(monkeypatch, *, live=True, reply=None):
             "json": json.loads(request.content),
             "auth": request.headers["Authorization"],
         })
-        return reply or httpx.Response(200, json={"ok": True, "ts": "1.2"})
+        return (by_path or {}).get(request.url.path.rsplit("/", 1)[-1]) or reply or httpx.Response(
+            200, json={"ok": True, "ts": "1.2"}
+        )
 
     return SlackClient("xoxb-test", transport=httpx.MockTransport(handler)), calls
 
@@ -67,3 +73,33 @@ async def test_not_live_blocks_before_any_http(monkeypatch):
     with pytest.raises(SlackRecipientError) as info:
         await client.post_message("C1", "hi")
     assert info.value.status_code == 403 and calls == []
+
+
+async def test_send_to_email_looks_up_opens_the_dm_and_posts(monkeypatch):
+    client, calls = mount(monkeypatch, by_path={
+        "users.lookupByEmail": httpx.Response(200, json={"ok": True, "user": {"id": "U1"}}),
+        "conversations.open": httpx.Response(200, json={"ok": True, "channel": {"id": "D1"}}),
+    })
+    body = await client.send_to_email("sarah@northwind.dev", "hi")
+    assert body == {"ok": True, "ts": "1.2"}
+    assert [(c["url"].rsplit("/", 1)[-1], c["json"]) for c in calls] == [
+        ("users.lookupByEmail", {"email": "sarah@northwind.dev"}),
+        ("conversations.open", {"users": "U1"}),
+        ("chat.postMessage", {"channel": "D1", "text": "hi"}),
+    ]
+
+
+async def test_send_to_email_unknown_user_stops_after_the_lookup(monkeypatch):
+    client, calls = mount(
+        monkeypatch, reply=httpx.Response(200, json={"ok": False, "error": "users_not_found"})
+    )
+    with pytest.raises(SlackRecipientError) as info:
+        await client.send_to_email("sarah@northwind.dev", "hi")
+    assert info.value.body == "users_not_found" and len(calls) == 1
+
+
+async def test_send_to_email_not_live_makes_no_calls(monkeypatch):
+    client, calls = mount(monkeypatch, live=False)
+    with pytest.raises(SlackRecipientError):
+        await client.send_to_email("sarah@northwind.dev", "hi")
+    assert calls == []

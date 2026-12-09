@@ -181,9 +181,9 @@ class Settings(BaseSettings):
     webex_live: bool = False
 
     # ------------------------------------------------------------------
-    # Slack bot — morning brief to a channel (raw httpx, no SDK)
+    # Slack bot — morning brief to a channel + watchdog DMs by email (raw httpx, no SDK)
     # ------------------------------------------------------------------
-    slack_bot_token: str = ""        # xoxb-… ; scope chat:write
+    slack_bot_token: str = ""        # xoxb-… ; scopes chat:write, users:read.email, im:write
     slack_brief_channel: str = ""    # channel id (C…) that receives the morning brief
     # Fail-closed like webex_live: every send is blocked until deliberately true.
     slack_live: bool = False

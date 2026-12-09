@@ -1,4 +1,4 @@
-"""Thin async Slack Web API client (httpx) — the morning brief to one channel.
+"""Thin async Slack Web API client (httpx) — the morning brief to one channel, DMs by email.
 
 Sibling of ``webex_client.py``: same exception split, same fail-closed gate
 (``settings.slack_live``), no SDK. Slack answers 200 even when a call is
@@ -34,7 +34,7 @@ class SlackRecipientError(SlackError):
 
 
 class SlackClient:
-    """Minimal async wrapper over the Slack Web API (``chat.postMessage``)."""
+    """Minimal async wrapper over the Slack Web API (``chat.postMessage``, DMs by email)."""
 
     def __init__(
         self,
@@ -71,3 +71,9 @@ class SlackClient:
     async def post_message(self, channel: str, text: str) -> dict[str, Any]:
         """Post mrkdwn text to a channel id."""
         return await self._post("chat.postMessage", {"channel": channel, "text": text})
+
+    async def send_to_email(self, email: str, text: str) -> dict[str, Any]:
+        """DM a member by email: users.lookupByEmail → conversations.open → chat.postMessage."""
+        user = await self._post("users.lookupByEmail", {"email": email})
+        dm = await self._post("conversations.open", {"users": user["user"]["id"]})
+        return await self._post("chat.postMessage", {"channel": dm["channel"]["id"], "text": text})
