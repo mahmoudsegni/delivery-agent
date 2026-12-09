@@ -3,8 +3,9 @@
 Azure DevOps is read-only for this deployment (PUSH_ENABLED=false), so
 "executing" never writes to ADO. What it does:
 
-- blocker_detection: DMs each blocked item's owner on Webex with the item,
-  the suggested action and a link — the escalation actually reaches a person.
+- blocker_detection: DMs each blocked item's owner over Telegram when linked,
+  else Webex, with the item, the suggested action and a link — the escalation
+  actually reaches a person.
 - sprint_planning: produces the ready-to-apply checklist (one ADO link per
   item) so applying the plan in ADO is a click-through, not a re-typing job.
 - retro_digest: saves the approved markdown to Sprint.retrospective_notes
@@ -23,6 +24,7 @@ Every outcome (sent / skipped / failed, per person) lands in
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -31,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.integrations.telegram_client import TelegramClient
 from app.integrations.webex_client import (
     WebexClient,
     WebexError,
@@ -39,6 +42,7 @@ from app.integrations.webex_client import (
 )
 from app.models.proposal import Proposal
 from app.models.sprint import Sprint
+from app.models.team import TeamMember
 
 logger = logging.getLogger(__name__)
 
@@ -49,24 +53,41 @@ def _report(proposal: Proposal) -> dict[str, Any]:
     return report if isinstance(report, dict) else {}
 
 
-async def _notify_blocker_owners(proposal: Proposal, approver: str) -> dict[str, Any]:
+async def _notify_blocker_owners(
+    proposal: Proposal, approver: str, db: AsyncSession | None
+) -> dict[str, Any]:
     blockers = [b for b in _report(proposal).get("blockers", []) if isinstance(b, dict)]
-    if not settings.webex_bot_token:
+    if not settings.telegram_bot_token and not settings.webex_bot_token:
         return {"action": "notify_owners", "sent": [], "skipped": [],
-                "note": "Webex is not configured (WEBEX_BOT_TOKEN) — nobody was notified."}
+                "note": "No chat transport configured (TELEGRAM_BOT_TOKEN / WEBEX_BOT_TOKEN) "
+                        "— nobody was notified."}
+
+    # Telegram wins when the owner linked a chat id — same rule as notify.notify_members.
+    # ponytail: third copy of that routing rule (notify_members, standup_tasks) — consolidate
+    # into notify.notify_member when a fourth caller appears, not before.
+    chats: dict[str, str] = {}
+    if settings.telegram_bot_token and db is not None:
+        emails = [b["email"] for b in blockers if b.get("email")]
+        if emails:
+            linked = (
+                await db.execute(select(TeamMember).where(TeamMember.email.in_(emails)))
+            ).scalars()
+            chats = {m.email: m.telegram_chat_id for m in linked if m.telegram_chat_id}
+    telegram = TelegramClient(settings.telegram_bot_token) if settings.telegram_bot_token else None
+    webex = (
+        WebexClient(settings.webex_bot_token, base_url=settings.webex_api_base)
+        if settings.webex_bot_token
+        else None
+    )
 
     # One message per person, listing all of their items.
     by_email: dict[str, list[dict[str, Any]]] = {}
-    skipped: list[str] = []
     for b in blockers:
-        email = b.get("email")
-        if not can_deliver(email):
-            skipped.append(f"{b.get('member', 'Unassigned')}: no Webex email on record")
-            continue
-        by_email.setdefault(email, []).append(b)
+        # No email at all still groups (test mode routes everyone to the tester).
+        by_email.setdefault(b.get("email") or "", []).append(b)
 
-    client = WebexClient(settings.webex_bot_token, base_url=settings.webex_api_base)
     sent: list[str] = []
+    skipped: list[str] = []
     failed: list[str] = []
     for email, items in by_email.items():
         lines = [f"Hi {items[0].get('member', '')} — {approver} flagged these as blocked. "
@@ -76,8 +97,24 @@ async def _notify_blocker_owners(proposal: Proposal, approver: str) -> dict[str,
             lines.append(f"- **{link}** {b.get('title', '')} — {b.get('description', '')}")
             if b.get("suggestedAction"):
                 lines.append(f"  - Suggested: {b['suggestedAction']}")
+        text = "\n".join(lines)
+        chat_id = chats.get(email)
+        if telegram and chat_id:
+            # TelegramClient sends no parse_mode: Webex markdown would render raw.
+            plain = re.sub(r"\[([^\]]+)\]\((\S+)\)", r"\1: \2", text).replace("**", "")
+            try:
+                await telegram.send_message(chat_id, plain)
+                sent.append(email)
+            except Exception as exc:  # noqa: BLE001 - fail-soft, the other owners still get theirs
+                logger.warning("Blocker notification to %s failed: %s", email, exc)
+                failed.append(f"{email}: {exc}")
+            continue
+        if webex is None or not can_deliver(email):
+            skipped.append(f"{items[0].get('member', 'Unassigned')}: no Telegram link "
+                           "and no Webex email on record")
+            continue
         try:
-            await client.send_to_email(email, "\n".join(lines))
+            await webex.send_to_email(email, text)
             sent.append(email)
         except WebexRecipientError:
             skipped.append(f"{email}: not reachable on Webex")
@@ -86,7 +123,8 @@ async def _notify_blocker_owners(proposal: Proposal, approver: str) -> dict[str,
             failed.append(f"{email}: {exc}")
     result = {"action": "notify_owners", "sent": sent, "skipped": skipped, "failed": failed}
     if settings.webex_redirect_to:
-        result["note"] = f"Test mode: every message went to {settings.webex_redirect_to}, not to the owners."
+        result["note"] = (f"Test mode: every Webex message went to {settings.webex_redirect_to}, "
+                          "not to the owners.")
     return result
 
 
@@ -172,7 +210,7 @@ async def execute(proposal: Proposal, approver: str, db: AsyncSession | None = N
     """Run the side effect for an approved proposal. Never raises."""
     try:
         if proposal.type == "blocker_detection":
-            result = await _notify_blocker_owners(proposal, approver)
+            result = await _notify_blocker_owners(proposal, approver, db)
             if result.get("sent"):
                 proposal.state = "executed"
         elif proposal.type == "retro_digest":
