@@ -91,6 +91,19 @@ class WebexClient:
             raise WebexError(resp.status_code, resp.text)
         return resp.json()
 
+    async def _get(self, path: str) -> dict[str, Any]:
+        # No live gate: reads are safe (the webhook handler only re-reads a
+        # message Webex just told us about).
+        async with httpx.AsyncClient(timeout=self._timeout) as client:
+            resp = await client.get(f"{self._base}/{path}", headers=self._headers)
+        if resp.status_code >= 400:
+            raise WebexError(resp.status_code, resp.text)
+        return resp.json()
+
+    async def get_message(self, message_id: str) -> dict[str, Any]:
+        """Fetch one message; inbound webhooks carry only its id."""
+        return await self._get(f"messages/{message_id}")
+
     async def send_to_email(self, email: str, markdown: str) -> dict[str, Any]:
         """DM a person by email. Creates the 1:1 space on first send."""
         if self._redirect and email != self._redirect:

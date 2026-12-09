@@ -13,7 +13,7 @@ from sqlalchemy.dialects import postgresql
 from test_burndown import code_only
 
 from app.agents.tools import DatabaseTools
-from app.integrations import telegram_bot
+from app.integrations import commands
 from app.services.dashboard_service import DashboardService
 from app.services.sprint_service import SprintService
 
@@ -49,8 +49,8 @@ async def test_active_sprint_is_the_most_recently_started():
 def test_every_lookup_goes_through_the_one_definition():
     copies = {
         "DatabaseTools.get_sprint_status": DatabaseTools.get_sprint_status,
-        "telegram_bot._fetch_team_load": telegram_bot._fetch_team_load,
-        "telegram_bot.handle_update": telegram_bot.handle_update,
+        "commands._fetch_team_load": commands._fetch_team_load,
+        "commands.run_command": commands.run_command,
         "DashboardService._resolve_sprint": DashboardService._resolve_sprint,
     }
     for name, fn in copies.items():

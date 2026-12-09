@@ -14,8 +14,7 @@ import pytest
 
 from app.api.v1.exec import DecisionItem
 from app.config import settings
-from app.integrations import standup_state
-from app.integrations import telegram_bot
+from app.integrations import commands, standup_state, telegram_bot
 from app.integrations.telegram_bot import handle_update
 from app.models.brief import Brief
 from app.models.confidence import ConfidenceSnapshot
@@ -133,7 +132,7 @@ async def _run_confidence(monkeypatch, text, *, member=True, fetch=lambda sessio
     async def _fetch(session):
         return fetch(session)
 
-    monkeypatch.setattr(telegram_bot, "_fetch_confidence", _fetch)
+    monkeypatch.setattr(commands, "_fetch_confidence", _fetch)
     return await _run(monkeypatch, text, member=member)
 
 
@@ -525,7 +524,7 @@ async def _run_team(monkeypatch, *, member=True, rows=_DEFAULT_TEAM):
     async def _fetch(session):
         return rows
 
-    monkeypatch.setattr(telegram_bot, "_fetch_team_load", _fetch)
+    monkeypatch.setattr(commands, "_fetch_team_load", _fetch)
     return await _run(monkeypatch, "/team", member=member)
 
 
@@ -650,7 +649,7 @@ async def test_usage_unlinked_chat(monkeypatch):
 
 
 def test_usage_token_formats_and_tiebreak():
-    reply = telegram_bot._render_usage(
+    reply = commands._render_usage(
         {
             "calls": 3,
             "total_tokens": 1_500_999,
@@ -716,7 +715,7 @@ async def _run_forecast(
             raise SprintNotFoundError(sprint_id)
         return payload
 
-    monkeypatch.setattr(telegram_bot, "forecast", _forecast)
+    monkeypatch.setattr(commands, "forecast", _forecast)
     session = _ScriptedSession([sprint])  # execute() wraps each result in _Rows
     return await _run(monkeypatch, "/forecast", member=member, session=session)
 
@@ -920,7 +919,7 @@ async def _run_flow(monkeypatch, metrics, *, member=True):
     async def _flow(self, days=30):
         return metrics
 
-    monkeypatch.setattr(telegram_bot.DashboardService, "flow_metrics", _flow)
+    monkeypatch.setattr(commands.DashboardService, "flow_metrics", _flow)
     return await _run(monkeypatch, "/flow", member=member)
 
 
@@ -1016,12 +1015,12 @@ def _decision(
 
 
 def test_decisions_empty_queue():
-    assert telegram_bot._render_decisions([], "", _NOW) == "Nothing waiting on you 🎉"
+    assert commands._render_decisions([], "", _NOW) == "Nothing waiting on you 🎉"
 
 
 def test_decisions_rows_keep_order_with_escalation_flag_and_age():
     items = [_decision(1, type="stale_blocker", escalated=True), _decision(2, hours=48)]
-    reply = telegram_bot._render_decisions(items, "", _NOW)
+    reply = commands._render_decisions(items, "", _NOW)
     assert reply.split("\n") == [
         "📥 2 waiting on you",
         "⚠️ Stuck Review the AI pull request for 'Task 1' · 3h #1",
@@ -1031,7 +1030,7 @@ def test_decisions_rows_keep_order_with_escalation_flag_and_age():
 
 def test_decisions_counts_only_pending_and_caps_rows():
     items = [_decision(i) for i in range(10)]
-    reply = telegram_bot._render_decisions(items, "http://192.168.1.20:3002", _NOW)
+    reply = commands._render_decisions(items, "http://192.168.1.20:3002", _NOW)
     lines = reply.split("\n")
     assert lines[0] == "📥 10 waiting on you"
     assert lines[-2] == "+2 more"
@@ -1041,7 +1040,7 @@ def test_decisions_counts_only_pending_and_caps_rows():
 
 
 def test_decisions_header_counts_only_pending():
-    reply = telegram_bot._render_decisions(
+    reply = commands._render_decisions(
         [_decision(1), _decision(2, state="approved")], "", _NOW
     )
     assert reply.split("\n")[0] == "📥 1 waiting on you"
@@ -1049,7 +1048,7 @@ def test_decisions_header_counts_only_pending():
 
 
 def test_decisions_pending_rows_carry_short_id_approved_do_not():
-    reply = telegram_bot._render_decisions(
+    reply = commands._render_decisions(
         [_decision(1, id="a1b2c3d4-1234-4abc-8def-0123456789ab"), _decision(2, state="approved")],
         "",
         _NOW,
@@ -1060,7 +1059,7 @@ def test_decisions_pending_rows_carry_short_id_approved_do_not():
 
 
 def test_decisions_unknown_type_falls_back_and_truncates_summary():
-    reply = telegram_bot._render_decisions(
+    reply = commands._render_decisions(
         [_decision(0, type="mystery_thing", summary="L" * 300)], "", _NOW
     )
     assert "mystery thing L" in reply
@@ -1071,7 +1070,7 @@ async def test_decisions_route_renders_queue(monkeypatch):
     async def _items(session):
         return [_decision(1), _decision(2)]
 
-    monkeypatch.setattr(telegram_bot, "decision_items", _items)
+    monkeypatch.setattr(commands, "decision_items", _items)
     monkeypatch.setattr(settings, "app_public_url", "")
     client, recorded = await _run(monkeypatch, "/decisions")
     assert not recorded
@@ -1082,7 +1081,7 @@ async def test_decisions_unlinked_chat(monkeypatch):
     async def _forbidden(session):
         raise AssertionError("unlinked chats must not read the queue")
 
-    monkeypatch.setattr(telegram_bot, "decision_items", _forbidden)
+    monkeypatch.setattr(commands, "decision_items", _forbidden)
     client, _ = await _run(monkeypatch, "/decisions", member=False)
     assert "/start <code>" in client.sent[0][1]
 

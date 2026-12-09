@@ -171,7 +171,9 @@ everything else — the shared `x-backend-env` anchor in `docker-compose.yml`
 passes them to every backend service, and `tests/test_env_drift.py` keeps that
 list complete.
 
-Chat transports: Telegram = standups + commands; Slack and Webex = morning brief
+Chat transports: Telegram = standups + commands; Slack = morning brief; Webex =
+morning brief + the read commands inbound (`/help … /usage`, `/decisions`) via
+`POST /api/v1/webhooks/webex`, which needs a reachable `APP_PUBLIC_URL`
 (`SLACK_*` / `WEBEX_*`, fail-closed until `*_LIVE=true`).
 
 ### MCP server

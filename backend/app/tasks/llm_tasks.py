@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.integrations.notify import notify_members
 from app.integrations.standup_state import get_redis
-from app.integrations.telegram_bot import _format_tokens
+from app.integrations.commands import _format_tokens
 from app.models.llm_call import LLMCall
 from app.tasks.celery_app import celery_app
 from app.tasks.db import create_task_session
