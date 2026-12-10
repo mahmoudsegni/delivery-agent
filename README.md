@@ -97,6 +97,8 @@ docker compose up -d   # first boot: migrations + fictional demo team (DB empty 
 
 Reset the demo data anytime: `docker compose exec backend python -m app.seed`.
 
+If the scheduler dies, `docker compose ps` shows the backend `unhealthy` — `/api/v1/health` says `scheduler.ok: false`.
+
 No Azure DevOps instance required — the seed loads the fictional **Northwind
 Dynamics** retail team with two sprints of realistic history. Real sync is
 opt-in via `TFS_URL` / `TFS_PAT` (see [TFS-SYNC.md](TFS-SYNC.md)).

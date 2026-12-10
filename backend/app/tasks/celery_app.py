@@ -20,6 +20,12 @@ def _crontab_from_str(expr: str) -> crontab:
 
 # Scheduled tasks (run by `celery beat`).
 _beat_schedule: dict = {
+    # Scheduler heartbeat: /api/v1/health answers 503 when this goes stale
+    # (issue #116). Unconditional.
+    "beat-heartbeat": {
+        "task": "app.tasks.heartbeat_tasks.beat_heartbeat_task",
+        "schedule": 60.0,
+    },
     # Daily standup kickoff.
     "daily-standup": {
         "task": "app.tasks.standup_tasks.start_scheduled_standup",
@@ -103,6 +109,7 @@ celery_app = Celery(
         "app.tasks.autopilot_tasks",
         "app.tasks.llm_tasks",
         "app.tasks.sprint_tasks",
+        "app.tasks.heartbeat_tasks",
     ],
 )
 

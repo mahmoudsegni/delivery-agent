@@ -31,7 +31,9 @@ from app.dependencies import (
     passcode_ok,
     register_passcode_failure,
 )
+from app.models.app_setting import AppSetting
 from app.models.sync_state import SyncState
+from app.tasks.heartbeat_tasks import BEAT_HEARTBEAT_KEY
 
 router = APIRouter()
 
@@ -59,7 +61,8 @@ async def health_check(db: AsyncSession = Depends(get_db)):
     """
     Health check for monitoring, load balancers and compose healthchecks.
 
-    200 only when the database answers; sync freshness is reported, never
+    200 only when the database answers AND the scheduler is alive (once a
+    beat heartbeat has ever been written); sync freshness is reported, never
     gated on (sync cadence is deployment-specific).
     """
     try:
@@ -88,7 +91,30 @@ async def health_check(db: AsyncSession = Depends(get_db)):
             "last_status": row.last_status,
             "last_error": row.last_error,
         }
-    return {"status": "ok", "db": "ok", "sync": sync}
+    beat = (
+        await db.execute(
+            select(AppSetting).where(AppSetting.key == BEAT_HEARTBEAT_KEY)
+        )
+    ).scalar_one_or_none()
+    scheduler = None
+    at = (beat.value or {}).get("at") if beat is not None else None
+    if at:
+        ts = datetime.fromisoformat(at)
+        if ts.tzinfo is None:  # naive timestamps (SQLite/demo) are UTC
+            ts = ts.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - ts).total_seconds()
+        scheduler = {
+            "last_beat_at": ts.isoformat(),
+            "age_seconds": round(age),
+            "ok": age <= settings.beat_stale_seconds,
+        }
+    payload = {"status": "ok", "db": "ok", "sync": sync, "scheduler": scheduler}
+    if scheduler is not None and not scheduler["ok"]:
+        return JSONResponse(
+            {**payload, "status": "degraded", "detail": "celery beat heartbeat is stale"},
+            status_code=503,
+        )
+    return payload
 
 
 # --- Optional passcode gate (issue #8) -------------------------------------

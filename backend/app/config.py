@@ -146,6 +146,9 @@ class Settings(BaseSettings):
     # hours or ended in "error". Re-check cadence (seconds) for the beat job.
     sync_stale_hours: int = 6
     sync_check_interval: int = 900
+    # /api/v1/health answers 503 when celery beat's heartbeat is older than this
+    # (3 missed 60s ticks). Only applies once a heartbeat has ever been written.
+    beat_stale_seconds: int = 180
 
     # ------------------------------------------------------------------
     # Telegram standup bot
