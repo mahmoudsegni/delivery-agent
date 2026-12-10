@@ -197,6 +197,34 @@ async def decisions(limit: int = 20) -> str:
     return json.dumps([_decision_row(d, now) for d in items[: min(max(limit, 1), 50)]])
 
 
+@server.tool()
+async def blockers() -> str:
+    """What's stuck right now: heuristic detection over task state, standup
+    answers and load — no LLM. Same facts as Telegram /blockers."""
+    async with async_session_maker() as db:
+        data = await AgentAnalysisService(db).detect_blockers_data()
+    data["blockers"] = data["blockers"][:20]
+    return json.dumps(data, default=str)
+
+
+@server.tool()
+async def capacity() -> str:
+    """Per-member capacity vs assigned load for the active sprint (hours, open
+    points, in progress, stale). Same rows as /team; sprint null when none is
+    active."""
+    async with async_session_maker() as db:
+        sprint = await SprintService(db).get_active_sprint()
+        if sprint is None:
+            return json.dumps({"sprint": None, "members": []})
+        rows = await DashboardService(db).team_load(sprint.id)
+        return json.dumps(
+            {
+                "sprint": {"id": str(sprint.id), "name": sprint.name},
+                "members": [r.model_dump(mode="json") for r in rows],
+            }
+        )
+
+
 # ponytail: DNS-rebinding protection off — same posture as the REST API
 # mounted around it (no host/origin checks there either); the passcode gate
 # still covers /mcp on exposed deployments. Revisit if MCP goes public.

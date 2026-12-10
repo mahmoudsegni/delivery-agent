@@ -187,14 +187,17 @@ about the sprint instead of opening the dashboard:
 claude mcp add --transport http delivery-agent http://localhost:8002/mcp
 ```
 
-Eight tools, all thin reads over the same services the REST API uses:
+Ten tools, all thin reads over the same services the REST API uses:
 `delivery_snapshot` (stream health, confidence trend, active sprint, latest
 standup, pending proposals — one call), `backlog`, `sprints`, `forecast`
 (Monte Carlo completion odds), `grooming` (backlog-hygiene counts),
 `flow` (cycle time, throughput, stage waits), `review_aging` (how long
-decisions sit, agent vs human), and `decisions` (what is waiting on a human
-right now, escalations first — so the agent can nudge you). No writes, no LLM key needed. With
-`PASSCODE` set, set `MCP_TOKEN` too and add the header:
+decisions sit, agent vs human), `decisions` (what is waiting on a human
+right now, escalations first — so the agent can nudge you), `blockers`
+(what is stuck right now — same facts as `/blockers`) and `capacity`
+(per-member load vs hours for the active sprint — same rows as `/team`).
+No writes, no LLM key needed. With `PASSCODE` set, set `MCP_TOKEN` too and
+add the header:
 `claude mcp add --transport http --header "Authorization: Bearer <MCP_TOKEN>" delivery-agent https://<host>/mcp`.
 
 ## Roadmap
@@ -203,7 +206,7 @@ right now, escalations first — so the agent can nudge you). No writes, no LLM 
 - [x] Jira + Linear providers (see Integrations above)
 - [x] Read-only MCP server at `/mcp` (Claude/Cursor: snapshot, backlog, sprints, forecast)
 - [x] Slack adapter alongside Telegram — morning brief + watchdog DMs; inbound tracked separately
-- [ ] Demo mode with pre-recorded agent sessions (no LLM key needed)
+- [x] Demo mode with pre-recorded agent sessions (no LLM key needed)
 - [ ] Self-host quickscript + Helm chart
 
 ## Contributing & license

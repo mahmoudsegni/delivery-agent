@@ -1,5 +1,5 @@
 """MCP endpoint contract (#16): the mounted Streamable HTTP app answers a
-real JSON-RPC handshake and exposes the eight read-only tools.
+real JSON-RPC handshake and exposes the ten read-only tools.
 
 No DB, no network (test_forecast philosophy): we drive the full FastAPI app
 in-process — through the /mcp mount and its lifespan — and only exercise
@@ -83,6 +83,46 @@ def test_mcp_mount_handshake_and_tool_registry():
         "flow",
         "review_aging",
         "decisions",
+        "blockers",
+        "capacity",
+    }
+
+
+def test_blockers_and_capacity_tools(monkeypatch):
+    """The two /blockers + /team mirrors (#117): fake session + services, no DB."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import UUID
+
+    import app.mcp_server as m
+    from app.schemas.dashboard import TeamLoadRow
+
+    monkeypatch.setattr(m, "async_session_maker", lambda: AsyncMock())  # async ctx mgr
+    monkeypatch.setattr(
+        m.AgentAnalysisService,
+        "detect_blockers_data",
+        AsyncMock(
+            return_value={
+                "summary": {"totalBlockers": 25},
+                "blockers": [{"type": f"b{i}"} for i in range(25)],
+            }
+        ),
+    )
+    out = json.loads(asyncio.run(m.blockers()))
+    assert len(out["blockers"]) == 20 and out["summary"]["totalBlockers"] == 25
+
+    sprint = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000001"), name="Sprint 2401")
+    row = TeamLoadRow(
+        id="m1", name="Sarah Chen", capacity_hours=30, assigned_hours=40,
+        open_points=5, in_progress=2, done=1, stale=0,
+    )
+    monkeypatch.setattr(m.SprintService, "get_active_sprint", AsyncMock(return_value=None))
+    assert json.loads(asyncio.run(m.capacity())) == {"sprint": None, "members": []}
+    monkeypatch.setattr(m.SprintService, "get_active_sprint", AsyncMock(return_value=sprint))
+    monkeypatch.setattr(m.DashboardService, "team_load", AsyncMock(return_value=[row]))
+    assert json.loads(asyncio.run(m.capacity())) == {
+        "sprint": {"id": "00000000-0000-0000-0000-000000000001", "name": "Sprint 2401"},
+        "members": [row.model_dump(mode="json")],
     }
 
 
