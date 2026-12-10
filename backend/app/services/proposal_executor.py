@@ -12,6 +12,9 @@ Azure DevOps is read-only for this deployment (PUSH_ENABLED=false), so
   (the caller's commit makes it durable — nothing is committed here).
 - scope_cut: produces the move-out checklist for the items proposed to defer
   (same read-only rule as sprint_planning — nothing moves in ADO from here).
+- standup: posts the approved digest to the team's brief rooms over every
+  configured transport (``brief_tasks.push_text``) — "digests land in the team
+  channel" is this branch.
 
 ``apply_decision`` is the one pending_review -> approved/rejected transition;
 the REST routes and the Telegram ``/approve`` / ``/reject`` commands both go
@@ -43,6 +46,8 @@ from app.integrations.webex_client import (
 from app.models.proposal import Proposal
 from app.models.sprint import Sprint
 from app.models.team import TeamMember
+from app.services.standup_service import StandupService
+from app.tasks.brief_tasks import push_text
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +173,24 @@ async def _save_retro(proposal: Proposal, db: AsyncSession | None) -> dict[str, 
     return {"action": "save_retro", "saved": True, "sprint_id": str(sprint_id), "chars": len(markdown)}
 
 
+async def _post_digest(proposal: Proposal) -> dict[str, Any]:
+    content = proposal.content or {}
+    day = proposal.created_at.date()  # the analysis moment: the summary carries no date
+    result = {
+        "action": "post_digest",
+        **await push_text(
+            StandupService.to_webex_markdown(content, day),
+            StandupService.to_telegram_text(content, day),
+        ),
+    }
+    if result.get("skipped"):  # only the no-target case; a failed send lists itself in "failed"
+        result["note"] = (
+            "No brief channel configured (TELEGRAM_BRIEF_CHAT_ID / WEBEX_BRIEF_TARGETS / "
+            "SLACK_BRIEF_CHANNEL) — digest approved, not posted."
+        )
+    return result
+
+
 async def apply_decision(
     db: AsyncSession, proposal_id: UUID, *, approve: bool, reason: str | None, reviewer: str
 ) -> Proposal:
@@ -193,7 +216,8 @@ async def apply_decision(
             proposal.execution_result = {
                 **(proposal.execution_result or {}), "approval_reason": reason,
             }
-        # Approval does something: notify blocker owners / produce the ADO checklist / save the retro.
+        # Approval does something: notify blocker owners / produce the ADO checklist / save the
+        # retro / post the standup digest.
         await execute(proposal, reviewer, db)
     else:
         proposal.state = "rejected"
@@ -221,6 +245,10 @@ async def execute(proposal: Proposal, approver: str, db: AsyncSession | None = N
             result = _sprint_checklist(proposal)
         elif proposal.type == "scope_cut":
             result = _scope_cut_checklist(proposal)
+        elif proposal.type == "standup":
+            result = await _post_digest(proposal)
+            if result.get("pushed"):
+                proposal.state = "executed"
         else:
             return
     except Exception as exc:  # noqa: BLE001

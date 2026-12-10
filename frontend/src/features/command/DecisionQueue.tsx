@@ -61,7 +61,7 @@ const TYPE_META: Record<string, { label: string; approveHint: string; approveLab
   },
   standup: {
     label: 'Standup summary',
-    approveHint: 'Approving marks the standup analysis as reviewed.',
+    approveHint: 'Approving posts this digest to the team channel.',
   },
   sprint_planning: {
     label: 'Sprint plan',

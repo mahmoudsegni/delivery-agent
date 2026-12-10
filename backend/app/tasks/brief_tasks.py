@@ -5,6 +5,8 @@ Same pattern as the standup/confidence tasks — sync Celery task →
 on the ``default`` queue, i.e. the main worker (which has the GROQ, WEBEX,
 TELEGRAM and SLACK env). ``generate`` is idempotent per date, so an autoretry after a
 failed push re-sends the same brief instead of writing a second one.
+``push_text`` is the shared team-channel push: the standup executor posts the
+approved digest through it too.
 """
 
 import asyncio
@@ -34,11 +36,11 @@ def _telegram_targets() -> list[str]:
     return [t.strip() for t in settings.telegram_brief_chat_id.split(",") if t.strip()]
 
 
-async def _push_text(text: str, telegram_text: str) -> dict:
-    """Send the brief over every configured transport; graceful skip when none.
+async def push_text(text: str, telegram_text: str) -> dict:
+    """Send ``text`` to the team's brief rooms on every transport; skip when none.
 
-    Webex gets ``text`` (markdown), Telegram gets ``telegram_text`` (plain,
-    ``BriefService.to_telegram_text``), Slack gets ``BriefService.to_slack_text(text)``.
+    Webex gets ``text`` (markdown), Telegram gets ``telegram_text`` (plain),
+    Slack gets ``BriefService.to_slack_text(text)``.
     Webex stays fail-loud (a raise triggers the task's autoretry) and goes first,
     so a Webex failure never leaves the others double-sent on retry. Telegram and
     Slack are fail-soft: a failure after a Webex success must not raise, or the
@@ -82,7 +84,7 @@ async def _generate_and_push() -> dict:
         await session.commit()
         brief_id = brief.id
         texts = (BriefService.to_webex_markdown(brief), BriefService.to_telegram_text(brief))
-    push = await _push_text(*texts)
+    push = await push_text(*texts)
     return {"brief_id": brief_id, **push}
 
 
@@ -92,7 +94,7 @@ async def _push_brief(brief_id: str) -> dict:
         if brief is None:
             return {"brief_id": brief_id, "error": "brief not found"}
         texts = (BriefService.to_webex_markdown(brief), BriefService.to_telegram_text(brief))
-    push = await _push_text(*texts)
+    push = await push_text(*texts)
     return {"brief_id": brief_id, **push}
 
 

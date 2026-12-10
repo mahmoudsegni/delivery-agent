@@ -113,7 +113,7 @@ approval UI, board, and analytics work without one.
 |---|---|
 | Backend | FastAPI · SQLAlchemy 2 (async) · Alembic · Celery (worker + beat) · PostgreSQL · Redis |
 | Frontend | React 18 · TypeScript · Vite · Tailwind |
-| Bot | Telegram (aiogram) — standups, digests, approvals · Slack (brief + watchdog DMs) + Webex (brief, DMs) |
+| Bot | Telegram (aiogram) — standups, digests, approvals · Slack (brief, standup digest + watchdog DMs) + Webex (brief, standup digest, DMs) |
 | Sync | Azure DevOps Server / TFS REST API, offline-tolerant |
 | Agent | LLM with tool calling, deterministic fallbacks when offline |
 
@@ -171,10 +171,11 @@ everything else — the shared `x-backend-env` anchor in `docker-compose.yml`
 passes them to every backend service, and `tests/test_env_drift.py` keeps that
 list complete.
 
-Chat transports: Telegram = standups + commands; Slack = morning brief + watchdog
-DMs; Webex = morning brief + DMs + the read commands inbound (`/help … /usage`,
-`/decisions`) via `POST /api/v1/webhooks/webex`, which needs a reachable
-`APP_PUBLIC_URL` (`SLACK_*` / `WEBEX_*`, fail-closed until `*_LIVE=true`).
+Chat transports: Telegram = standups + commands; Slack = morning brief + approved
+standup digest + watchdog DMs; Webex = morning brief + standup digest + DMs + the
+read commands inbound (`/help … /usage`, `/decisions`) via
+`POST /api/v1/webhooks/webex`, which needs a reachable `APP_PUBLIC_URL`
+(`SLACK_*` / `WEBEX_*`, fail-closed until `*_LIVE=true`).
 
 ### MCP server
 

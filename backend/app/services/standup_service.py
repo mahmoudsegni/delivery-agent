@@ -6,7 +6,7 @@ the analysis step that feeds collected answers to the standup Deep Agent.
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import UUID
 
 import httpx
@@ -68,6 +68,37 @@ def _render_draft(draft: dict) -> str:
         f"• Blockers: {draft['blockers'] or 'None'}\n\n"
         "Nothing is recorded until you confirm — reply ✅ to confirm, ✏️ to edit."
     )
+
+
+# Transport caps, same numbers and rationale as brief_service: Telegram
+# sendMessage is 4096 chars; Webex 7439 bytes (chars here — headroom for
+# multi-byte text).
+def _render_digest(summary: dict, on_date: date, *, markdown: bool) -> str:
+    """One renderer for both chat transports: bold and bullet markers differ.
+
+    The per-person ``members`` answers are never rendered — each person
+    already got theirs by DM; the channel gets the digest.
+    """
+    bold = "**" if markdown else ""
+    lines = [f"🧑‍🤝‍🧑 {bold}Standup digest — {on_date}{bold}"]
+    if summary.get("summary"):
+        lines.append(f"{bold}Summary:{bold} {summary['summary']}")
+    blockers = [
+        f"{b.get('member')}: {b.get('issue')} ({b.get('severity')})"
+        + (f" → {b['suggestedAction']}" if b.get("suggestedAction") else "")
+        for b in summary.get("blockers") or []
+        if isinstance(b, dict)
+    ]
+    for title, items in (
+        ("Blockers", blockers),
+        ("Risks", summary.get("risks") or []),
+        ("Recommendations", summary.get("recommendations") or []),
+    ):
+        if items:
+            lines += ["", f"{bold}{title}:{bold}"]
+            lines += [f"{'-' if markdown else '•'} {item}" for item in items]
+    cap = 7000 if markdown else 3500
+    return "\n".join(lines)[:cap]
 
 
 async def _analyze_standup_json(prompt: str) -> dict:
@@ -625,3 +656,15 @@ class StandupService:
             await self.db.commit()
 
         return round_
+
+    # ------------------------------------------------------------------
+    # Digest rendering (what approving the standup proposal posts — issue #97)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def to_telegram_text(summary: dict, on_date: date) -> str:
+        """Plain text: TelegramClient sends no parse_mode."""
+        return _render_digest(summary, on_date, markdown=False)
+
+    @staticmethod
+    def to_webex_markdown(summary: dict, on_date: date) -> str:
+        return _render_digest(summary, on_date, markdown=True)
