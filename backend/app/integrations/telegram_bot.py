@@ -73,8 +73,11 @@ def _parse_decision(text: str) -> tuple[str, str, str] | None:
     return action, short, reason
 
 
-async def _decide_from_chat(session, text: str, command: str, reviewer: str) -> str:
-    """Resolve the short id against pending proposals, apply, publish, reply."""
+async def decide_from_chat(session, text: str, command: str, reviewer: str) -> str:
+    """Resolve the short id against pending proposals, apply, publish, reply.
+
+    Also the Slack buttons' path (the webhook builds the same ``/approve #id`` text).
+    """
     parsed = _parse_decision(text)
     if parsed is None:
         return _DECISION_USAGE[command]
@@ -135,7 +138,7 @@ async def handle_update(update: dict, client: TelegramClient) -> None:
                 if member is None:
                     reply = _LINK_HINT
                 else:
-                    reply = await _decide_from_chat(session, text, command, member.name)
+                    reply = await decide_from_chat(session, text, command, member.name)
             elif command == "/skip":
                 if await service.member_for_chat(chat_id) is None:
                     reply = _LINK_HINT

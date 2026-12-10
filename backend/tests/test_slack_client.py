@@ -26,8 +26,8 @@ def mount(monkeypatch, *, live=True, reply=None, by_path=None):
         calls.append({
             "method": request.method,
             "url": str(request.url),
-            "json": json.loads(request.content),
-            "auth": request.headers["Authorization"],
+            "json": json.loads(request.content) if request.content else None,  # a GET has no body
+            "auth": request.headers.get("Authorization"),  # a response_url call carries no token
         })
         return (by_path or {}).get(request.url.path.rsplit("/", 1)[-1]) or reply or httpx.Response(
             200, json={"ok": True, "ts": "1.2"}
@@ -103,3 +103,46 @@ async def test_send_to_email_not_live_makes_no_calls(monkeypatch):
     with pytest.raises(SlackRecipientError):
         await client.send_to_email("sarah@northwind.dev", "hi")
     assert calls == []
+
+
+HOOK_URL = "https://hooks.slack.com/actions/A1/2/xyz"
+
+
+async def test_get_email_is_a_bearer_get_without_the_live_gate(monkeypatch):
+    client, calls = mount(
+        monkeypatch,
+        live=False,
+        by_path={
+            "users.info": httpx.Response(
+                200, json={"ok": True, "user": {"id": "U1", "profile": {"email": "sarah@northwind.dev"}}}
+            )
+        },
+    )
+    assert await client.get_email("U1") == "sarah@northwind.dev"
+    assert calls == [{
+        "method": "GET",
+        "url": "https://slack.com/api/users.info?user=U1",
+        "json": None,
+        "auth": "Bearer xoxb-test",
+    }]
+
+
+async def test_get_email_without_an_email_is_empty_and_a_failed_lookup_raises(monkeypatch):
+    client, _ = mount(
+        monkeypatch, reply=httpx.Response(200, json={"ok": True, "user": {"id": "U1", "profile": {}}})
+    )
+    assert await client.get_email("U1") == ""
+    client, _ = mount(monkeypatch, reply=httpx.Response(200, json={"ok": False, "error": "user_not_found"}))
+    with pytest.raises(SlackError):
+        await client.get_email("U1")
+
+
+async def test_respond_posts_to_the_response_url_without_a_token(monkeypatch):
+    client, calls = mount(monkeypatch, live=False)
+    await client.respond(HOOK_URL, {"replace_original": True, "text": "ok"})
+    assert calls == [{"method": "POST", "url": HOOK_URL, "json": {"replace_original": True, "text": "ok"},
+                      "auth": None}]
+    client, _ = mount(monkeypatch, live=False, reply=httpx.Response(500, text="boom"))
+    with pytest.raises(SlackError) as info:
+        await client.respond(HOOK_URL, {"text": "ok"})
+    assert info.value.status_code == 500

@@ -3,20 +3,28 @@
 import hashlib
 import hmac
 import json
+import time
+import urllib.parse
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.exec import DecisionItem, decision_items
 from app.config import settings
 from app.database import get_db
-from app.integrations.commands import run_command
+from app.integrations.commands import _DECISION_CAP, _decision_row, run_command
+from app.integrations.slack_client import SlackClient, SlackError
+from app.integrations.telegram_bot import decide_from_chat
 from app.integrations.webex_client import WebexClient
 from app.models.team import TeamMember
 from app.tasks.tfs_tasks import sync_tfs_tasks
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+
+_TEAM_PAGE_HINT = "No team member with that email — add it on the Team page."
 
 
 @router.post("/github", status_code=202)
@@ -75,9 +83,146 @@ async def webex_webhook(request: Request, db: AsyncSession = Depends(get_db)) ->
         await db.execute(select(TeamMember).where(func.lower(TeamMember.email) == email.lower()))
     ).scalar_one_or_none()
     if member is None:
-        await client.send_to_room(
-            msg["roomId"], "No team member with that email — add it on the Team page."
-        )
+        await client.send_to_room(msg["roomId"], _TEAM_PAGE_HINT)
         return {"status": "unknown_member"}
     await client.send_to_room(msg["roomId"], await run_command(db, text))
     return {"status": "handled"}
+
+
+# --- Slack inbound (issue #120): one Request URL serves the three shapes Slack
+# posts, all signed the same way — the url_verification handshake (JSON), slash
+# commands (form) and interactivity payloads (form, payload=<json>).
+
+_SLACK_MAX_SKEW = 300  # seconds between Slack's timestamp header and now (its own replay advice)
+_SLACK_NOT_LIVE = "Delivery Agent is not live on Slack yet — set SLACK_LIVE=true."
+_SLACK_RECEIPT_FOOTER = "_Run /decisions again for the rest of the queue._"
+
+
+def slack_signature(secret: str, timestamp: str, body: bytes) -> str:
+    """``v0=`` + HMAC-SHA256(secret, ``v0:{timestamp}:{raw body}``) — Slack's published recipe."""
+    return "v0=" + hmac.new(
+        secret.encode(), f"v0:{timestamp}:".encode() + body, hashlib.sha256
+    ).hexdigest()
+
+
+def _decision_message(items: list[DecisionItem], now: datetime) -> tuple[str, list[dict[str, Any]]]:
+    """(fallback text, Block Kit blocks): header + one row per item, buttons on the decidable rows."""
+    if not items:
+        text = "Nothing waiting on you 🎉"
+        return text, [{"type": "section", "text": {"type": "mrkdwn", "text": text}}]
+    header = f"📥 {sum(1 for d in items if d.state == 'pending_review')} waiting on you"
+    lines = [header]
+    blocks: list[dict[str, Any]] = [{"type": "section", "text": {"type": "mrkdwn", "text": header}}]
+    for d in items[:_DECISION_CAP]:
+        row = _decision_row(d, now)
+        lines.append(row)
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": row}})
+        if d.state == "pending_review":  # an approved PR waits for a merge, not a chat decision
+            short = d.id[:8]
+            blocks.append(
+                {
+                    "type": "actions",
+                    "elements": [
+                        {
+                            "type": "button",
+                            "style": style,
+                            "action_id": f"{verb}:{short}",
+                            "text": {"type": "plain_text", "text": label},
+                        }
+                        for verb, label, style in (
+                            ("approve", "Approve", "primary"),
+                            ("reject", "Deny", "danger"),
+                        )
+                    ],
+                }
+            )
+    if len(items) > _DECISION_CAP:
+        more = f"+{len(items) - _DECISION_CAP} more"
+        lines.append(more)
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": more}})
+    return "\n".join(lines)[:4000], blocks
+
+
+async def _member_for_slack_user(
+    db: AsyncSession, client: SlackClient, user_id: str
+) -> TeamMember | None:
+    """The member behind a Slack user id: ``users.info`` → email → case-insensitive match (as Webex)."""
+    try:
+        email = await client.get_email(user_id)
+    except SlackError:
+        email = ""
+    if not email:
+        return None
+    return (
+        await db.execute(select(TeamMember).where(func.lower(TeamMember.email) == email.lower()))
+    ).scalar_one_or_none()
+
+
+async def _slack_command(db: AsyncSession, form: dict[str, list[str]]) -> dict[str, Any]:
+    """A slash command wired to this URL answers with the decision queue, ephemeral (only the caller sees it)."""
+    if form.get("ssl_check"):  # Slack's certificate probe: confirm receipt, nothing else
+        return {}
+    client = SlackClient(settings.slack_bot_token)
+    if await _member_for_slack_user(db, client, form["user_id"][0]) is None:
+        return {"response_type": "ephemeral", "text": _TEAM_PAGE_HINT}
+    text, blocks = _decision_message(await decision_items(db), datetime.now(timezone.utc))
+    return {"response_type": "ephemeral", "text": text, "blocks": blocks}
+
+
+async def _slack_action(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
+    """A button click: resolve the clicker, decide through the shared path, replace the message with the receipt."""
+    if payload.get("type") != "block_actions":
+        return {"ignored": True}
+    verb, _, short = str(payload["actions"][0]["action_id"]).partition(":")
+    if verb not in ("approve", "reject"):
+        return {"ignored": True}
+    client = SlackClient(settings.slack_bot_token)
+    url = payload["response_url"]
+    member = await _member_for_slack_user(db, client, payload["user"]["id"])
+    if member is None:
+        await client.respond(url, {"response_type": "ephemeral", "text": _TEAM_PAGE_HINT})
+        return {"status": "unknown_member"}
+    # One decide path for every transport: same lookup, apply_decision and
+    # live-update event as Telegram /approve — a button carries no typed reason.
+    reason = " from Slack" if verb == "reject" else ""
+    reply = await decide_from_chat(db, f"/{verb} #{short}{reason}", f"/{verb}", member.name)
+    # Slack's chat.update refuses ephemeral messages; response_url is the documented way.
+    await client.respond(
+        url,
+        {"replace_original": True, "response_type": "ephemeral", "text": f"{reply}\n{_SLACK_RECEIPT_FOOTER}"},
+    )
+    return {"status": "handled"}
+
+
+@router.post("/slack")
+async def slack_webhook(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+    """Signed Slack request → the decision queue with Approve / Deny buttons, or one of those clicks.
+
+    Identity is the caller's email via ``users.info``, matched like the Webex
+    route. ``SLACK_LIVE`` stays the one switch: the handshake passes, and until
+    it is true nothing else is read or decided.
+    """
+    if not (settings.slack_bot_token and settings.slack_signing_secret):
+        raise HTTPException(503, "Slack inbound not configured (SLACK_BOT_TOKEN + SLACK_SIGNING_SECRET)")
+    body = await request.body()
+    timestamp = request.headers.get("X-Slack-Request-Timestamp", "")
+    if not timestamp.isdigit() or abs(time.time() - int(timestamp)) > _SLACK_MAX_SKEW:
+        raise HTTPException(401, "Stale or missing timestamp")
+    # Compare bytes: a non-ASCII header would make compare_digest raise on str.
+    if not hmac.compare_digest(
+        request.headers.get("X-Slack-Signature", "").encode(),
+        slack_signature(settings.slack_signing_secret, timestamp, body).encode(),
+    ):
+        raise HTTPException(401, "Bad signature")
+    is_json = "application/json" in request.headers.get("content-type", "")
+    payload: dict[str, Any] = json.loads(body) if is_json else {}
+    if payload.get("type") == "url_verification":  # Slack's handshake when the URL is saved
+        return {"challenge": payload["challenge"]}
+    if not settings.slack_live:  # fail-closed like every Slack send
+        return {"response_type": "ephemeral", "text": _SLACK_NOT_LIVE}
+    if is_json:
+        return {"ignored": True}  # events (standup answers over DM) are a separate follow-up
+    form = urllib.parse.parse_qs(body.decode())
+    if "payload" in form:
+        return await _slack_action(db, json.loads(form["payload"][0]))
+    return await _slack_command(db, form)

@@ -186,8 +186,11 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------
     # Slack bot — morning brief to a channel + watchdog DMs by email (raw httpx, no SDK)
     # ------------------------------------------------------------------
-    slack_bot_token: str = ""        # xoxb-… ; scopes chat:write, users:read.email, im:write
+    slack_bot_token: str = ""        # xoxb-… ; scopes chat:write, users:read, users:read.email, im:write
     slack_brief_channel: str = ""    # channel id (C…) that receives the morning brief
+    # Inbound (slash command, buttons): the app's Signing Secret, the
+    # X-Slack-Signature HMAC key. Empty = POST /api/v1/webhooks/slack answers 503.
+    slack_signing_secret: str = ""
     # Fail-closed like webex_live: every send is blocked until deliberately true.
     slack_live: bool = False
 

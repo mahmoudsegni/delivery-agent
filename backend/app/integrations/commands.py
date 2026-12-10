@@ -225,6 +225,19 @@ _TYPE_LABEL = {
 }
 
 
+def _decision_row(d: DecisionItem, now: datetime) -> str:
+    """One queue row: escalation flag, type, summary, age — and the short id on decidable rows."""
+    age = ""
+    if d.created_at:
+        hours = max(0, int((now - _utc(d.created_at)).total_seconds() // 3600))
+        age = f" · {hours // 24}d" if hours >= 24 else f" · {hours}h"
+    short = f" #{d.id[:8]}" if d.state == "pending_review" else ""
+    return (
+        f"{'⚠️ ' if d.escalated else ''}"
+        f"{_TYPE_LABEL.get(d.type, d.type.replace('_', ' '))} {d.summary[:120]}{age}{short}"
+    )
+
+
 def _render_decisions(items: list[DecisionItem], base_url: str, now: datetime) -> str:
     """Header counts pending_review; rows keep input order (escalations first).
 
@@ -235,16 +248,7 @@ def _render_decisions(items: list[DecisionItem], base_url: str, now: datetime) -
         return "Nothing waiting on you 🎉"
     pending = sum(1 for d in items if d.state == "pending_review")
     lines = [f"📥 {pending} waiting on you"]
-    for d in items[:_DECISION_CAP]:
-        age = ""
-        if d.created_at:
-            hours = max(0, int((now - _utc(d.created_at)).total_seconds() // 3600))
-            age = f" · {hours // 24}d" if hours >= 24 else f" · {hours}h"
-        short = f" #{d.id[:8]}" if d.state == "pending_review" else ""
-        lines.append(
-            f"{'⚠️ ' if d.escalated else ''}"
-            f"{_TYPE_LABEL.get(d.type, d.type.replace('_', ' '))} {d.summary[:120]}{age}{short}"
-        )
+    lines += [_decision_row(d, now) for d in items[:_DECISION_CAP]]
     if len(items) > _DECISION_CAP:
         lines.append(f"+{len(items) - _DECISION_CAP} more")
     if base_url:

@@ -115,7 +115,7 @@ approval UI, board, and analytics work without one.
 |---|---|
 | Backend | FastAPI · SQLAlchemy 2 (async) · Alembic · Celery (worker + beat) · PostgreSQL · Redis |
 | Frontend | React 18 · TypeScript · Vite · Tailwind |
-| Bot | Telegram (aiogram) — standups, digests, approvals · Slack (brief, standup digest + watchdog DMs) + Webex (brief, standup digest, DMs) |
+| Bot | Telegram (aiogram) — standups, digests, approvals · Slack (brief, standup digest, watchdog DMs, /decisions with Approve/Deny buttons) + Webex (brief, standup digest, DMs) |
 | Sync | Azure DevOps Server / TFS REST API, offline-tolerant |
 | Agent | LLM with tool calling, deterministic fallbacks when offline |
 
@@ -174,9 +174,10 @@ passes them to every backend service, and `tests/test_env_drift.py` keeps that
 list complete.
 
 Chat transports: Telegram = standups + commands; Slack = morning brief + approved
-standup digest + watchdog DMs; Webex = morning brief + standup digest + DMs + the
-read commands inbound (`/help … /usage`, `/decisions`) via
-`POST /api/v1/webhooks/webex`, which needs a reachable `APP_PUBLIC_URL`
+standup digest + watchdog DMs + inbound `/decisions` with Approve / Deny buttons
+(`POST /api/v1/webhooks/slack`, signed with `SLACK_SIGNING_SECRET`); Webex = morning
+brief + standup digest + DMs + the read commands inbound (`/help … /usage`,
+`/decisions`) via `POST /api/v1/webhooks/webex`, which needs a reachable `APP_PUBLIC_URL`
 (`SLACK_*` / `WEBEX_*`, fail-closed until `*_LIVE=true`).
 
 ### MCP server
@@ -207,7 +208,7 @@ add the header:
 - [x] GitHub Issues provider (dogfooded on this repo's own issues)
 - [x] Jira + Linear providers (see Integrations above)
 - [x] Read-only MCP server at `/mcp` (Claude/Cursor: snapshot, backlog, sprints, forecast)
-- [x] Slack adapter alongside Telegram — morning brief + watchdog DMs; inbound tracked separately
+- [x] Slack adapter alongside Telegram — morning brief + watchdog DMs; inbound: `/decisions` with Approve / Deny buttons; standup answers over Slack DM tracked separately
 - [x] Demo mode with pre-recorded agent sessions (no LLM key needed)
 - [ ] Self-host quickscript + Helm chart
 

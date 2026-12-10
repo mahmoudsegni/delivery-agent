@@ -34,7 +34,7 @@ class SlackRecipientError(SlackError):
 
 
 class SlackClient:
-    """Minimal async wrapper over the Slack Web API (``chat.postMessage``, DMs by email)."""
+    """Minimal async wrapper over the Slack Web API (``chat.postMessage``, DMs by email, inbound identity)."""
 
     def __init__(
         self,
@@ -47,17 +47,10 @@ class SlackClient:
         self._base = base_url.rstrip("/")
         self._timeout = timeout
         self._transport = transport  # tests inject httpx.MockTransport
+        self._headers = {"Authorization": f"Bearer {self._token}"}
 
-    async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        # Fail-closed: nothing leaves the box until SLACK_LIVE=true.
-        if not settings.slack_live:
-            raise SlackRecipientError(403, "blocked: set SLACK_LIVE=true to post")
-        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
-            resp = await client.post(
-                f"{self._base}/{path}",
-                json=payload,
-                headers={"Authorization": f"Bearer {self._token}"},
-            )
+    @staticmethod
+    def _checked(resp: httpx.Response) -> dict[str, Any]:
         if resp.status_code != 200:
             raise SlackError(resp.status_code, resp.text)
         body = resp.json()
@@ -68,6 +61,21 @@ class SlackClient:
             raise SlackError(resp.status_code, error)
         return body
 
+    async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        # Fail-closed: nothing leaves the box until SLACK_LIVE=true.
+        if not settings.slack_live:
+            raise SlackRecipientError(403, "blocked: set SLACK_LIVE=true to post")
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+            resp = await client.post(f"{self._base}/{path}", json=payload, headers=self._headers)
+        return self._checked(resp)
+
+    async def _get(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
+        # No live gate: reads are safe (the webhook only identifies a user Slack
+        # just told us about).
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+            resp = await client.get(f"{self._base}/{path}", params=params, headers=self._headers)
+        return self._checked(resp)
+
     async def post_message(self, channel: str, text: str) -> dict[str, Any]:
         """Post mrkdwn text to a channel id."""
         return await self._post("chat.postMessage", {"channel": channel, "text": text})
@@ -77,3 +85,21 @@ class SlackClient:
         user = await self._post("users.lookupByEmail", {"email": email})
         dm = await self._post("conversations.open", {"users": user["user"]["id"]})
         return await self._post("chat.postMessage", {"channel": dm["channel"]["id"], "text": text})
+
+    async def get_email(self, user_id: str) -> str:
+        """A Slack user's email (``users.info``) — inbound identity, the Webex ``personEmail`` equivalent.
+
+        ``""`` when Slack has no email for the user; raises ``SlackError`` when the call fails.
+        """
+        user = (await self._get("users.info", {"user": user_id})).get("user") or {}
+        return str((user.get("profile") or {}).get("email") or "")
+
+    async def respond(self, response_url: str, payload: dict[str, Any]) -> None:
+        """POST to a payload's ``response_url``: no token, no ``ok`` envelope — a webhook back to where the interaction happened.
+
+        Not live-gated here: the Slack webhook checks ``settings.slack_live`` before it processes anything.
+        """
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+            resp = await client.post(response_url, json=payload)
+        if resp.status_code != 200:
+            raise SlackError(resp.status_code, resp.text)
