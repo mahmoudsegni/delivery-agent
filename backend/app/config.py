@@ -1,5 +1,8 @@
 """Application configuration using Pydantic BaseSettings."""
 
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -149,13 +152,27 @@ class Settings(BaseSettings):
     # /api/v1/health answers 503 when celery beat's heartbeat is older than this
     # (3 missed 60s ticks). Only applies once a heartbeat has ever been written.
     beat_stale_seconds: int = 180
+    # IANA zone the beat crons are evaluated in (standup, nudge, brief,
+    # confidence snapshot). UTC by default; e.g. "Africa/Tunis", "Asia/Riyadh".
+    # Not named ``timezone`` on purpose: pydantic-settings reads env names
+    # case-insensitively, and shells export TIMEZONE / timezone on their own.
+    beat_timezone: str = "UTC"
+
+    @field_validator("beat_timezone")
+    @classmethod
+    def _beat_timezone_is_iana(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"BEAT_TIMEZONE must be an IANA zone name, got {value!r}") from exc
+        return value
 
     # ------------------------------------------------------------------
     # Telegram standup bot
     # ------------------------------------------------------------------
     telegram_bot_token: str = ""
     telegram_bot_username: str = ""        # used to build t.me deep links
-    # Daily scheduled standup (celery-beat crontab, UTC)
+    # Daily scheduled standup (celery-beat crontab, evaluated in BEAT_TIMEZONE)
     standup_schedule_cron: str = "0 9 * * *"
     # Hard cutoff after which a round is closed + analyzed regardless of
     # outstanding responders (seconds).
@@ -197,7 +214,8 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------
     # Release-confidence trend
     # ------------------------------------------------------------------
-    # Daily job that snapshots per-sprint confidence (celery-beat crontab, UTC).
+    # Daily job that snapshots per-sprint confidence (celery-beat crontab,
+    # evaluated in BEAT_TIMEZONE).
     # End-of-day capture so the value reflects the full day's progress.
     confidence_snapshot_cron: str = "30 23 * * *"
 
@@ -241,7 +259,7 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------
     # Executive layer (morning brief + autopilot + ask)
     # ------------------------------------------------------------------
-    # Daily morning brief (celery-beat crontab, UTC).
+    # Daily morning brief (celery-beat crontab, evaluated in BEAT_TIMEZONE).
     morning_brief_enabled: bool = True
     morning_brief_cron: str = "0 8 * * *"
     # Comma-separated Telegram chat ids that receive the brief ("" = no push).

@@ -95,6 +95,9 @@ docker compose up -d   # first boot: migrations + fictional demo team (DB empty 
 # API docs:    http://localhost:8002/docs   (FastAPI OpenAPI; API_PORT)
 ```
 
+Beat schedules fire in `BEAT_TIMEZONE` (IANA, default `UTC`) — set
+`BEAT_TIMEZONE=Asia/Riyadh` and `0 9 * * *` means nine in Riyadh.
+
 Reset the demo data anytime: `docker compose exec backend python -m app.seed`.
 
 If the scheduler dies, `docker compose ps` shows the backend `unhealthy` — `/api/v1/health` says `scheduler.ok: false`.

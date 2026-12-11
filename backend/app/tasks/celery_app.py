@@ -141,8 +141,11 @@ celery_app.conf.update(
     # Default queue for tasks without explicit routing
     task_default_queue="default",
 
-    # Timezone
-    timezone="UTC",
+    # Crontabs evaluate in this zone (BEAT_TIMEZONE); stored timestamps stay UTC.
+    # ponytail: only beat moves. StandupRound.scheduled_for and the LLM-budget
+    # "today" marker still read the UTC calendar date — fine for daytime crons,
+    # revisit for anything scheduled 00:00-03:00 local.
+    timezone=settings.beat_timezone,
     enable_utc=True,
 
     # Worker settings
