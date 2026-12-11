@@ -146,3 +146,20 @@ async def test_respond_posts_to_the_response_url_without_a_token(monkeypatch):
     with pytest.raises(SlackError) as info:
         await client.respond(HOOK_URL, {"text": "ok"})
     assert info.value.status_code == 500
+
+
+async def test_open_view_posts_views_open_and_the_live_gate_applies(monkeypatch):
+    view = {"type": "modal", "title": {"type": "plain_text", "text": "Deny #00000001"}}
+    client, calls = mount(monkeypatch, by_path={"views.open": httpx.Response(200, json={"ok": True})})
+    await client.open_view("TRIGGER1", view)
+    assert calls == [{
+        "method": "POST",
+        "url": "https://slack.com/api/views.open",
+        "json": {"trigger_id": "TRIGGER1", "view": view},
+        "auth": "Bearer xoxb-test",
+    }]
+    client, calls = mount(monkeypatch, live=False)
+    with pytest.raises(SlackRecipientError):
+        await client.open_view("TRIGGER1", view)
+    assert calls == []
+

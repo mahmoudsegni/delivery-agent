@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import time
 import urllib.parse
 from datetime import datetime, timezone
@@ -18,7 +19,7 @@ from app.config import settings
 from app.database import get_db
 from app.integrations.commands import _DECISION_CAP, _decision_row, run_command
 from app.integrations.slack_client import SlackClient, SlackError
-from app.integrations.telegram_bot import decide_from_chat
+from app.integrations.telegram_bot import _DECISION_USAGE, decide_from_chat
 from app.integrations.webex_client import WebexClient
 from app.models.team import TeamMember
 from app.services.standup_service import StandupService
@@ -101,6 +102,9 @@ async def webex_webhook(request: Request, db: AsyncSession = Depends(get_db)) ->
 _SLACK_MAX_SKEW = 300  # seconds between Slack's timestamp header and now (its own replay advice)
 _SLACK_NOT_LIVE = "Delivery Agent is not live on Slack yet — set SLACK_LIVE=true."
 _SLACK_RECEIPT_FOOTER = "_Run /decisions again for the rest of the queue._"
+_DENY_FORM_FAILED = (
+    "Couldn't open the reason form — try again in a moment, or deny it on the Proposals page."
+)
 
 
 def slack_signature(secret: str, timestamp: str, body: bytes) -> str:
@@ -174,6 +178,40 @@ async def _slack_command(db: AsyncSession, form: dict[str, list[str]]) -> dict[s
     return {"response_type": "ephemeral", "text": text, "blocks": blocks}
 
 
+def _deny_view(short: str) -> dict[str, Any]:
+    """The reason form for one proposal: a required multiline input, the id in
+    ``private_metadata`` (shown to nobody, returned on submission)."""
+    return {
+        "type": "modal",
+        "callback_id": "deny",
+        "title": {"type": "plain_text", "text": f"Deny #{short}"},  # <= 24 characters
+        "submit": {"type": "plain_text", "text": "Deny"},
+        "private_metadata": short,
+        "blocks": [
+            {
+                "type": "input",
+                "block_id": "reason",
+                "label": {"type": "plain_text", "text": "Why is this denied? The author reads it."},
+                "element": {
+                    "type": "plain_text_input",
+                    "action_id": "reason",
+                    "multiline": True,
+                    "max_length": 1000,
+                },
+            }
+        ],
+    }
+
+
+def _receipt_view(text: str, title: str = "Denied") -> dict[str, Any]:
+    """The modal as the request returns it: one section, nothing left to submit."""
+    return {
+        "type": "modal",
+        "title": {"type": "plain_text", "text": title},
+        "blocks": [{"type": "section", "text": {"type": "mrkdwn", "text": text[:2900]}}],
+    }
+
+
 async def _slack_action(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
     """A button click: resolve the clicker, decide through the shared path, replace the message with the receipt."""
     if payload.get("type") != "block_actions":
@@ -183,20 +221,57 @@ async def _slack_action(db: AsyncSession, payload: dict[str, Any]) -> dict[str, 
         return {"ignored": True}
     client = SlackClient(settings.slack_bot_token)
     url = payload["response_url"]
+    if verb == "reject":
+        # Deny needs a reason (as Telegram /reject does). The trigger_id lives
+        # three seconds: open the form first, resolve who clicked at submission.
+        try:
+            await client.open_view(payload["trigger_id"], _deny_view(short))
+        except SlackError as exc:  # expired trigger, blocked modal: say so, never 5xx
+            logger.warning("Slack deny form for #%s failed to open: %s", short, exc)
+            await client.respond(
+                url, {"response_type": "ephemeral", "text": _DENY_FORM_FAILED}
+            )
+        return {"status": "deny_form_opened"}
     member = await _member_for_slack_user(db, client, payload["user"]["id"])
     if member is None:
         await client.respond(url, {"response_type": "ephemeral", "text": _TEAM_PAGE_HINT})
         return {"status": "unknown_member"}
     # One decide path for every transport: same lookup, apply_decision and
-    # live-update event as Telegram /approve — a button carries no typed reason.
-    reason = " from Slack" if verb == "reject" else ""
-    reply = await decide_from_chat(db, f"/{verb} #{short}{reason}", f"/{verb}", member.name)
+    # live-update event as Telegram /approve.
+    reply = await decide_from_chat(db, f"/{verb} #{short}", f"/{verb}", member.name)
     # Slack's chat.update refuses ephemeral messages; response_url is the documented way.
     await client.respond(
         url,
         {"replace_original": True, "response_type": "ephemeral", "text": f"{reply}\n{_SLACK_RECEIPT_FOOTER}"},
     )
     return {"status": "handled"}
+
+
+async def _slack_view(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
+    """A submitted modal: the deny form → the shared decide path; the modal becomes the receipt.
+
+    Answered in the HTTP response (three seconds, ``response_action: update``) —
+    a ``view_submission`` carries no ``response_url``.
+    """
+    view = payload.get("view") or {}
+    if view.get("callback_id") != "deny":
+        return {"ignored": True}
+    short = str(view.get("private_metadata") or "")
+    values = (view.get("state") or {}).get("values") or {}
+    reason = str(((values.get("reason") or {}).get("reason") or {}).get("value") or "").strip()
+
+    def not_denied(text: str) -> dict[str, Any]:
+        return {"response_action": "update", "view": _receipt_view(text, "Not denied")}
+
+    # private_metadata came back from the client: a forged id must not reach the lookup.
+    if not re.fullmatch(r"[0-9a-f]{4,32}", short) or not reason:
+        return not_denied(_DECISION_USAGE["/reject"])
+    client = SlackClient(settings.slack_bot_token)
+    member = await _member_for_slack_user(db, client, payload["user"]["id"])
+    if member is None:
+        return not_denied(_TEAM_PAGE_HINT)
+    reply = await decide_from_chat(db, f"/reject #{short} {reason}", "/reject", member.name)
+    return {"response_action": "update", "view": _receipt_view(f"{reply}\n{_SLACK_RECEIPT_FOOTER}")}
 
 
 async def _say(client: SlackClient, channel: str, text: str) -> None:
@@ -235,7 +310,8 @@ async def _slack_event(db: AsyncSession, event: dict[str, Any]) -> dict[str, Any
 
 @router.post("/slack")
 async def slack_webhook(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    """Signed Slack request → the decision queue with Approve / Deny buttons, one of those clicks, or a standup answer.
+    """Signed Slack request → the decision queue with Approve / Deny buttons, one of those
+    clicks, a submitted reason form, or a standup answer.
 
     Identity is the caller's email via ``users.info``, matched like the Webex
     route. ``SLACK_LIVE`` stays the one switch: the handshake passes, and until
@@ -265,5 +341,8 @@ async def slack_webhook(request: Request, db: AsyncSession = Depends(get_db)) ->
         return {"ignored": True}
     form = urllib.parse.parse_qs(body.decode())
     if "payload" in form:
-        return await _slack_action(db, json.loads(form["payload"][0]))
+        payload = json.loads(form["payload"][0])
+        if payload.get("type") == "view_submission":  # a modal was submitted
+            return await _slack_view(db, payload)
+        return await _slack_action(db, payload)
     return await _slack_command(db, form)

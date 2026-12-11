@@ -103,3 +103,8 @@ class SlackClient:
             resp = await client.post(response_url, json=payload)
         if resp.status_code != 200:
             raise SlackError(resp.status_code, resp.text)
+
+    async def open_view(self, trigger_id: str, view: dict[str, Any]) -> dict[str, Any]:
+        """Open a modal (``views.open``). A ``trigger_id`` lives three seconds and
+        is single-use, so the caller opens the form before anything slower."""
+        return await self._post("views.open", {"trigger_id": trigger_id, "view": view})

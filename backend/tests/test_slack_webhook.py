@@ -85,6 +85,8 @@ def slack(monkeypatch):
         posted=[],
         closed=[],
         decided=[],
+        opened=[],
+        open_error=None,
         reads=0,
         items=[],
         db=_DB(TeamMember(name="Sarah Chen", email=SARAH)),
@@ -97,6 +99,11 @@ def slack(monkeypatch):
         async def get_email(self, user_id):
             box.looked_up.append(user_id)
             return box.emails.get(user_id, "")
+
+        async def open_view(self, trigger_id, view):
+            if box.open_error is not None:
+                raise box.open_error
+            box.opened.append((trigger_id, view))
 
         async def respond(self, response_url, payload):
             box.responded.append((response_url, payload))
@@ -209,8 +216,34 @@ def _click(action_id, user="U1"):  # the block_actions fields the route reads
         "channel": {"id": "D1"},
         "message": {"ts": "1700000000.000100"},
         "response_url": HOOK,
+        "trigger_id": "TRIGGER1",
         "actions": [{"action_id": action_id, "block_id": "x", "type": "button"}],
     }
+
+
+def _view(short="00000001", reason="Scope is wrong", *, callback="deny"):
+    """A submitted modal: the ``view_submission`` shape Slack documents."""
+    return _action(
+        {
+            "type": "view_submission",
+            "user": {"id": "U1"},
+            "view": {
+                "callback_id": callback,
+                "private_metadata": short,
+                "state": {"values": {"reason": {"reason": {"type": "plain_text_input", "value": reason}}}},
+            },
+        }
+    )
+
+
+def _receipt(r):
+    """A modal receipt: answered in the HTTP response → ``(title, text)``."""
+    body = r.json()
+    assert body["response_action"] == "update"
+    view = body["view"]
+    assert view["type"] == "modal" and "submit" not in view  # nothing left to submit
+    [text] = [b["text"]["text"] for b in view["blocks"]]
+    return view["title"]["text"], text
 
 
 def _buttons(body):
@@ -308,9 +341,54 @@ def test_approve_button_runs_the_shared_decide_path_and_replaces_the_message(sla
     ]
 
 
-def test_deny_button_records_from_slack_as_the_reason(slack):
-    _action(_click("reject:00000001"))
-    assert slack.decided == [("/reject #00000001 from Slack", "/reject", "Sarah Chen")]
+def test_deny_button_opens_the_reason_form_instead_of_deciding_blind(slack):
+    r = _action(_click("reject:00000001"))
+    assert r.status_code == 200 and r.json() == {"status": "deny_form_opened"}
+    # the trigger_id lives three seconds: the form opens before any lookup or decision
+    assert slack.decided == [] and slack.responded == [] and slack.looked_up == []
+    [(trigger_id, view)] = slack.opened
+    assert trigger_id == "TRIGGER1"
+    assert view["callback_id"] == "deny" and view["private_metadata"] == "00000001"
+    assert len(view["title"]["text"]) <= 24  # Slack's modal title limit
+    [block] = [b for b in view["blocks"] if b["type"] == "input" and b["block_id"] == "reason"]
+    assert block["element"]["multiline"] is True and not block.get("optional")  # a reason is required
+
+
+def test_a_submitted_reason_runs_the_shared_decide_path(slack):
+    title, text = _receipt(_view())
+    assert slack.decided == [("/reject #00000001 Scope is wrong", "/reject", "Sarah Chen")]
+    assert title == "Denied"
+    assert text.startswith("REPLY to /reject #00000001 Scope is wrong") and text.endswith(FOOTER)
+    assert slack.responded == [] and slack.opened == []  # a submission carries no response_url
+
+
+def test_a_submission_by_an_unknown_email_decides_nothing(slack):
+    slack.db.member = None
+    assert _receipt(_view()) == ("Not denied", TEAM_PAGE_HINT)
+    assert slack.decided == []
+
+
+def test_a_forged_id_never_reaches_the_lookup(slack):
+    assert _receipt(_view("zzzz-not-an-id")) == ("Not denied", "Usage: /reject <id> <reason>")
+    assert slack.decided == [] and slack.looked_up == []
+
+
+def test_an_empty_reason_is_the_usage_line(slack):
+    assert _receipt(_view(reason="   ")) == ("Not denied", "Usage: /reject <id> <reason>")
+    assert slack.decided == [] and slack.looked_up == []
+
+
+def test_a_refused_form_still_answers_200(slack):
+    slack.open_error = SlackError(500, "expired_trigger_id")
+    r = _action(_click("reject:00000001"))
+    assert r.status_code == 200 and r.json() == {"status": "deny_form_opened"}
+    assert slack.responded == [(HOOK, {"response_type": "ephemeral", "text": webhooks._DENY_FORM_FAILED})]
+    assert slack.decided == []  # a 5xx would make Slack retry the click
+
+
+def test_other_views_are_ignored(slack):
+    assert _view(callback="mystery").json() == {"ignored": True}
+    assert slack.looked_up == [] and slack.decided == []
 
 
 def test_click_by_an_unknown_email_decides_nothing(slack):
