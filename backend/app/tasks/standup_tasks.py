@@ -8,10 +8,17 @@ from celery import Task
 from sqlalchemy import select
 
 from app.config import settings
+from app.integrations.slack_client import SlackClient, SlackRecipientError
 from app.integrations.telegram_client import TelegramClient
-from app.integrations.webex_client import WebexClient, WebexRecipientError, can_deliver
+from app.integrations.webex_client import (
+    WebexClient,
+    WebexRecipientError,
+    can_deliver,
+    is_reachable,
+)
 from app.models.standup import StandupEntry, StandupRound
 from app.models.team import TeamMember
+from app.services.brief_service import BriefService
 from app.services.standup_service import QUESTIONS, STEPS, StandupService
 from app.tasks.celery_app import celery_app
 from app.tasks.db import create_task_session
@@ -39,10 +46,29 @@ async def _deliver_to_member_webex(member: TeamMember, text: str) -> dict:
     return {"sent": True}
 
 
-async def _deliver_to_member(member: TeamMember, text: str) -> dict:
-    """DM where the member actually is: Telegram when linked, else Webex.
+async def _deliver_to_member_slack(member: TeamMember, text: str) -> dict:
+    """Slack guards + DM for one member. Returns {"sent": True} or {"skipped": reason}."""
+    if not settings.slack_bot_token:
+        return {"skipped": "slack_not_configured"}
+    if not is_reachable(member.email):
+        # Synthesized by the ADO sync (on-prem gives DOMAIN\\user, not an email).
+        return {"skipped": "no_real_email"}
+    text = BriefService.to_slack_text(text)  # **bold** → *bold*, [label](url) → <url|label>
+    try:
+        await SlackClient(settings.slack_bot_token).send_to_email(member.email, text)
+    except SlackRecipientError as exc:
+        # Permanent for this member (no Slack account) — don't burn the retries.
+        logger.warning("Standup DM skipped for %s: %s", member.email, exc)
+        return {"skipped": "not_on_slack"}
+    return {"sent": True}
 
-    Must agree with the convo key ``StandupService.start_round`` arms (#106).
+
+async def _deliver_to_member(member: TeamMember, text: str) -> dict:
+    """DM where the member actually is: Telegram when linked, else Webex, else Slack.
+
+    Same order as ``notify.notify_members``. Must agree with the convo key
+    ``StandupService.start_round`` arms (#106): the reply comes back on the
+    Telegram chat_id, or on the email for Webex and Slack.
     """
     if settings.telegram_bot_token and member.telegram_chat_id:
         # TelegramClient sends no parse_mode: Webex link syntax would render
@@ -54,7 +80,12 @@ async def _deliver_to_member(member: TeamMember, text: str) -> dict:
             member.telegram_chat_id, text
         )
         return {"sent": True}
-    return await _deliver_to_member_webex(member, text)
+    outcome = await _deliver_to_member_webex(member, text)
+    if outcome.get("sent") or not settings.slack_bot_token:
+        # Webex delivered, or Slack is not configured either: keep this outcome
+        # (when neither is, the reason the result always carried).
+        return outcome
+    return await _deliver_to_member_slack(member, text)
 
 
 async def _send_question(round_id: str, member_id: str) -> dict:

@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import time
 import urllib.parse
 from datetime import datetime, timezone
@@ -20,9 +21,13 @@ from app.integrations.slack_client import SlackClient, SlackError
 from app.integrations.telegram_bot import decide_from_chat
 from app.integrations.webex_client import WebexClient
 from app.models.team import TeamMember
+from app.services.standup_service import StandupService
+from app.tasks.standup_tasks import close_standup_round
 from app.tasks.tfs_tasks import sync_tfs_tasks
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+
+logger = logging.getLogger(__name__)
 
 _TEAM_PAGE_HINT = "No team member with that email — add it on the Team page."
 
@@ -194,9 +199,43 @@ async def _slack_action(db: AsyncSession, payload: dict[str, Any]) -> dict[str, 
     return {"status": "handled"}
 
 
+async def _say(client: SlackClient, channel: str, text: str) -> None:
+    """Post a reply in a DM; a refused send must not 5xx — Slack would redeliver and record the answer twice."""
+    try:
+        await client.post_message(channel, text)
+    except SlackError as exc:
+        logger.warning("Slack reply to %s failed: %s", channel, exc)
+
+
+async def _slack_event(db: AsyncSession, event: dict[str, Any]) -> dict[str, Any]:
+    """A DM to the bot is a standup answer — the same ``record_answer`` path as Telegram plain text.
+
+    The convo is already armed under the member's email
+    (``StandupService.start_round``): the key everyone without a Telegram link replies on.
+    """
+    if event.get("type") != "message" or event.get("channel_type") != "im":
+        return {"ignored": True}
+    if event.get("bot_id") or event.get("subtype"):  # our own DMs, edits, joins
+        return {"ignored": True}
+    text = str(event.get("text") or "").strip()
+    if not text or text.startswith("/"):
+        return {"ignored": True}
+    client = SlackClient(settings.slack_bot_token)
+    member = await _member_for_slack_user(db, client, event["user"])
+    if member is None:
+        await _say(client, event["channel"], _TEAM_PAGE_HINT)
+        return {"status": "unknown_member"}
+    result = await StandupService(db).record_answer(member.email, text)
+    if result.reply:
+        await _say(client, event["channel"], result.reply)
+    if result.round_complete and result.round_id:
+        close_standup_round.delay(result.round_id)
+    return {"status": "handled"}
+
+
 @router.post("/slack")
 async def slack_webhook(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    """Signed Slack request → the decision queue with Approve / Deny buttons, or one of those clicks.
+    """Signed Slack request → the decision queue with Approve / Deny buttons, one of those clicks, or a standup answer.
 
     Identity is the caller's email via ``users.info``, matched like the Webex
     route. ``SLACK_LIVE`` stays the one switch: the handshake passes, and until
@@ -221,7 +260,9 @@ async def slack_webhook(request: Request, db: AsyncSession = Depends(get_db)) ->
     if not settings.slack_live:  # fail-closed like every Slack send
         return {"response_type": "ephemeral", "text": _SLACK_NOT_LIVE}
     if is_json:
-        return {"ignored": True}  # events (standup answers over DM) are a separate follow-up
+        if payload.get("type") == "event_callback":
+            return await _slack_event(db, payload.get("event") or {})
+        return {"ignored": True}
     form = urllib.parse.parse_qs(body.decode())
     if "payload" in form:
         return await _slack_action(db, json.loads(form["payload"][0]))

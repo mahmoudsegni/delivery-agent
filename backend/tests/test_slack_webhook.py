@@ -22,8 +22,10 @@ from app.api.v1 import webhooks
 from app.api.v1.exec import DecisionItem
 from app.config import settings
 from app.database import get_db
+from app.integrations.slack_client import SlackError
 from app.main import app
 from app.models.team import TeamMember
+from app.services.standup_service import AnswerResult, StandupService
 
 SECRET, SARAH, HOOK = "slack-sec", "sarah@northwind.dev", "https://hooks.slack.com/actions/A1/2/xyz"
 TEAM_PAGE_HINT = "No team member with that email — add it on the Team page."
@@ -80,6 +82,8 @@ def slack(monkeypatch):
         emails={"U1": SARAH},
         looked_up=[],
         responded=[],
+        posted=[],
+        closed=[],
         decided=[],
         reads=0,
         items=[],
@@ -97,6 +101,11 @@ def slack(monkeypatch):
         async def respond(self, response_url, payload):
             box.responded.append((response_url, payload))
 
+        async def post_message(self, channel, text):
+            box.posted.append((channel, text))
+
+    box.client_cls = FakeSlack
+
     async def _decide(session, text, command, reviewer):
         box.decided.append((text, command, reviewer))
         return f"REPLY to {text}"
@@ -108,6 +117,7 @@ def slack(monkeypatch):
     monkeypatch.setattr(webhooks, "SlackClient", FakeSlack)
     monkeypatch.setattr(webhooks, "decide_from_chat", _decide)
     monkeypatch.setattr(webhooks, "decision_items", _items)
+    monkeypatch.setattr(webhooks, "close_standup_round", SimpleNamespace(delay=box.closed.append))
     app.dependency_overrides[get_db] = _override(box.db)
     try:
         yield box
@@ -153,6 +163,31 @@ def _action(payload):  # a button click: form with payload=<json>
 
 def _json(payload):
     return _signed(json.dumps(payload).encode(), content_type="application/json")
+
+
+def _event(**over):  # a DM to the bot: the message.im event Slack delivers
+    event = {
+        "type": "message",
+        "user": "U1",
+        "text": "Shipped the retry job",
+        "ts": "1700000001.000200",
+        "channel": "D1",
+        "channel_type": "im",
+        **over,
+    }
+    return _json({"type": "event_callback", "event": event})
+
+
+def _record(monkeypatch, results):
+    """StandupService.record_answer -> a recorder returning the queued AnswerResults."""
+    calls, results = [], list(results)
+
+    async def _answer(self, key, text):
+        calls.append((key, text))
+        return results.pop(0)
+
+    monkeypatch.setattr(StandupService, "record_answer", _answer)
+    return calls
 
 
 def _item(i, *, state="pending_review", type="coding_pr", escalated=False, hours=3) -> DecisionItem:
@@ -291,6 +326,91 @@ def test_other_interactions_are_ignored_before_any_lookup(slack):
     event = {"type": "event_callback", "event": {"type": "message", "user": "U1"}}
     assert _json(event).json() == {"ignored": True}
     assert slack.looked_up == [] and slack.decided == [] and slack.responded == []
+
+
+# --- Events API: a DM to the bot is a standup answer (issue #119) ---
+
+def test_dm_answer_records_under_the_email_and_asks_the_next_question(slack, monkeypatch):
+    next_q = "What are you working on **today**?"
+    calls = _record(monkeypatch, [AnswerResult(reply=next_q, round_id="r1")])
+    r = _event()
+    assert r.status_code == 200 and r.json() == {"status": "handled"}
+    assert calls == [(SARAH, "Shipped the retry job")]  # the email key start_round arms
+    assert slack.posted == [("D1", next_q)] and slack.closed == []
+
+
+def test_last_answer_closes_the_round(slack, monkeypatch):
+    thanks = "✅ Thanks, your standup is recorded!"
+    _record(
+        monkeypatch,
+        [AnswerResult(reply=thanks, entry_completed=True, round_id="r1", round_complete=True)],
+    )
+    _event()
+    assert slack.posted == [("D1", thanks)] and slack.closed == ["r1"]
+
+
+def test_answer_with_no_reply_sends_nothing(slack, monkeypatch):
+    calls = _record(monkeypatch, [AnswerResult(reply=None)])
+    assert _event(text="  Shipped the retry job  ").json() == {"status": "handled"}
+    assert calls == [(SARAH, "Shipped the retry job")]  # stripped, like handle_update
+    assert slack.posted == [] and slack.closed == []
+
+
+def test_dm_without_an_active_standup_gets_the_no_standup_line(slack, monkeypatch):
+    line = "There's no active standup for you right now. 🙂"
+    _record(monkeypatch, [AnswerResult(reply=line)])
+    _event(text="hello?")
+    assert slack.posted == [("D1", line)] and slack.closed == []
+
+
+def test_non_answer_events_are_ignored_before_any_lookup(slack, monkeypatch):
+    async def _boom(self, key, text):
+        raise AssertionError(f"should not record: {key} {text}")
+
+    monkeypatch.setattr(StandupService, "record_answer", _boom)
+    for over in (
+        {"bot_id": "B1"},  # our own question re-fires the event
+        {"subtype": "message_changed"},
+        {"channel_type": "channel"},
+        {"text": "/decisions"},  # a typed command is not an answer
+        {"text": "   "},
+    ):
+        assert _event(**over).json() == {"ignored": True}, over
+    assert slack.looked_up == [] and slack.posted == [] and slack.closed == []
+
+
+def test_dm_from_an_unknown_email_gets_the_team_page_hint(slack, monkeypatch):
+    calls = _record(monkeypatch, [])
+    slack.db.member = None
+    assert _event().json() == {"status": "unknown_member"}
+    assert slack.posted == [("D1", TEAM_PAGE_HINT)] and calls == []
+
+
+def test_answer_is_keyed_by_the_stored_email_not_slacks_casing(slack, monkeypatch):
+    calls = _record(monkeypatch, [AnswerResult(reply=None)])
+    slack.emails["U1"] = "Sarah@Northwind.dev"
+    _event()
+    assert calls == [(SARAH, "Shipped the retry job")]
+
+
+def test_a_refused_reply_still_answers_200(slack, monkeypatch):
+    calls = _record(monkeypatch, [AnswerResult(reply="What are you working on **today**?")])
+
+    async def _refused(self, channel, text):
+        raise SlackError(500, "boom")
+
+    monkeypatch.setattr(slack.client_cls, "post_message", _refused)
+    r = _event()
+    assert r.status_code == 200 and r.json() == {"status": "handled"}
+    assert len(calls) == 1  # a 5xx would make Slack redeliver and record the answer twice
+
+
+def test_dm_answer_is_not_read_when_not_live(slack, monkeypatch):
+    calls = _record(monkeypatch, [])
+    monkeypatch.setattr(settings, "slack_live", False)
+    notice = {"response_type": "ephemeral", "text": webhooks._SLACK_NOT_LIVE}
+    assert _event().json() == notice
+    assert calls == [] and slack.looked_up == [] and slack.posted == []
 
 
 def test_certificate_probe_is_acknowledged_only(slack):

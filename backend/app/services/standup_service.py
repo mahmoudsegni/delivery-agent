@@ -382,7 +382,8 @@ class StandupService:
                 # Armed under the key the member's *reply* arrives on: the Telegram
                 # chat_id when linked (``standup_tasks._deliver_to_member`` DMs there
                 # and the bot calls ``record_answer(chat_id, …)``), else the email a
-                # Webex webhook reports as ``personEmail`` (inbound, phase 2).
+                # Webex webhook reports as ``personEmail`` (inbound, phase 2) — and the
+                # member's email the Slack webhook resolves from the DM's user (#119).
                 await standup_state.set_convo(
                     r,
                     member.telegram_chat_id
