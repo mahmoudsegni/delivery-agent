@@ -115,7 +115,7 @@ approval UI, board, and analytics work without one.
 |---|---|
 | Backend | FastAPI · SQLAlchemy 2 (async) · Alembic · Celery (worker + beat) · PostgreSQL · Redis |
 | Frontend | React 18 · TypeScript · Vite · Tailwind |
-| Bot | Telegram (aiogram) — standups, digests, approvals · Slack (brief, standup digest, watchdog DMs, standup Q&A in DM, /decisions with Approve/Deny buttons — Deny asks for a reason) + Webex (brief, standup digest, DMs) |
+| Bot | Telegram (aiogram) — standups, digests, approvals · Slack (brief, standup digest, watchdog DMs, standup Q&A in DM, the read commands, /decisions with Approve/Deny buttons — Deny asks for a reason) + Webex (brief, standup digest, DMs, read commands) |
 | Sync | Azure DevOps Server / TFS REST API, offline-tolerant |
 | Agent | LLM with tool calling, deterministic fallbacks when offline |
 
@@ -175,7 +175,9 @@ list complete.
 
 Chat transports: Telegram = standups + commands; Slack = morning brief + approved
 standup digest + watchdog DMs + standup questions answered right in the DM + inbound
-`/decisions` with Approve / Deny buttons (Deny asks for a reason)
+read commands (`/help … /usage`, `/status … /decisions`: one slash command per read,
+or one `/da` command with the read as its text) — `/decisions` with Approve / Deny
+buttons (Deny asks for a reason)
 (`POST /api/v1/webhooks/slack`, signed with `SLACK_SIGNING_SECRET`); Webex = morning
 brief + standup digest + DMs + the read commands inbound (`/help … /usage`,
 `/decisions`) via `POST /api/v1/webhooks/webex`, which needs a reachable `APP_PUBLIC_URL`

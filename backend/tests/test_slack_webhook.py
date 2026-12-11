@@ -2,10 +2,10 @@
 
 TestClient drives the real middleware stack (passcode gate included);
 ``get_db`` is swapped for the one-query fake (the member lookup), ``SlackClient``
-for a recorder and ``decide_from_chat`` / ``decision_items`` for recorders — so
-"handled" means "the same /approve text went down the shared decide path and
-the receipt went to the response_url", never "the network answered". Requests
-are signed exactly as Slack signs (and as the route recomputes).
+for a recorder and ``decide_from_chat`` / ``decision_items`` / ``run_command`` for
+recorders — so "handled" means "the same /approve text went down the shared decide
+path and the receipt went to the response_url", never "the network answered".
+Requests are signed exactly as Slack signs (and as the route recomputes).
 """
 
 import json
@@ -22,9 +22,11 @@ from app.api.v1 import webhooks
 from app.api.v1.exec import DecisionItem
 from app.config import settings
 from app.database import get_db
+from app.integrations.commands import READ_COMMANDS
 from app.integrations.slack_client import SlackError
 from app.main import app
 from app.models.team import TeamMember
+from app.services.brief_service import BriefService
 from app.services.standup_service import AnswerResult, StandupService
 
 SECRET, SARAH, HOOK = "slack-sec", "sarah@northwind.dev", "https://hooks.slack.com/actions/A1/2/xyz"
@@ -88,6 +90,7 @@ def slack(monkeypatch):
         opened=[],
         open_error=None,
         reads=0,
+        ran=[],
         items=[],
         db=_DB(TeamMember(name="Sarah Chen", email=SARAH)),
     )
@@ -130,6 +133,15 @@ def slack(monkeypatch):
         yield box
     finally:
         app.dependency_overrides.clear()
+
+
+def _patch_run(monkeypatch, box):
+    """run_command -> a recorder (the real one needs the DB)."""
+    async def _run(session, command, *, brief_text=None):
+        box.ran.append((command, brief_text))
+        return f"REPLY {command}"
+
+    monkeypatch.setattr(webhooks, "run_command", _run)
 
 
 def _signed(body, *, ts=None, secret=SECRET, content_type):
@@ -307,6 +319,79 @@ def test_queue_caps_at_eight_rows_of_buttons(slack):
     assert len(action_ids) == 16 and not any("00000008" in a for a in action_ids)
     assert body["text"].split("\n")[-1] == "+2 more"
     assert len(body["blocks"]) == 18  # header + 8 × (row, buttons) + the more-line: under Slack's 50
+
+
+# --- Read commands over Slack (issue #125) ---
+
+
+def test_a_read_is_answered_through_the_shared_module(slack, monkeypatch):
+    _patch_run(monkeypatch, slack)
+    r = _command(command="/blockers")
+    assert r.status_code == 200
+    assert r.json() == {"response_type": "ephemeral", "text": "REPLY /blockers"}  # no blocks
+    assert slack.ran == [("/blockers", BriefService.to_slack_text)]
+    assert slack.reads == 0  # the queue was not read
+
+
+@pytest.mark.parametrize("read", sorted(READ_COMMANDS - {"/decisions"}))
+def test_every_read_routes(slack, monkeypatch, read):
+    _patch_run(monkeypatch, slack)
+    assert _command(command=read).json()["text"] == f"REPLY {read}"
+    assert slack.ran[0][0] == read
+
+
+def test_one_command_fronts_the_reads(slack, monkeypatch):
+    _patch_run(monkeypatch, slack)
+    body = _command(command="/da", text="blockers").json()
+    assert body == {"response_type": "ephemeral", "text": "REPLY /blockers"}
+    assert slack.ran == [("/blockers", BriefService.to_slack_text)]
+    slack.ran.clear()
+    slack.items = [_item(1)]
+    body = _command(command="/da", text="decisions").json()
+    assert [e["action_id"] for e in _buttons(body)] == ["approve:00000001", "reject:00000001"]
+    body = _command(command="/da", text="help").json()
+    assert body == {"response_type": "ephemeral", "text": webhooks._SLACK_HELP}
+    assert slack.ran == []  # the queue and the help never reach run_command
+
+
+def test_help_lists_only_what_slack_answers(slack):  # the real run_command
+    lines = _command(command="/help").json()["text"].splitlines()
+    assert lines[0] == "Commands:"
+    for read in sorted(READ_COMMANDS):  # the nine reads stay
+        assert any(line.startswith(f"{read} ") for line in lines), read
+    for telegram_only in ("/start", "/approve", "/reject", "/skip", "/ask", "/reset"):
+        assert not any(line.startswith(telegram_only) for line in lines), telegram_only
+    assert lines[-1] == "Anything else (plain text) is your standup answer."  # true in a DM (#119)
+
+
+def test_an_unknown_command_says_so(slack):  # the real run_command, before any DB access
+    body = _command(command="/da").json()  # no text
+    assert body == {
+        "response_type": "ephemeral",
+        "text": "Unknown command /da. Send /help to see what I understand.",
+    }
+
+
+def test_the_identity_gate_comes_before_the_read(slack, monkeypatch):
+    _patch_run(monkeypatch, slack)
+    body = _command(command="/blockers", user_id="U9").json()
+    assert body == {"response_type": "ephemeral", "text": TEAM_PAGE_HINT}
+    assert slack.ran == []
+
+
+@pytest.mark.parametrize(
+    ("form", "expected"),
+    [
+        ({"command": ["/blockers"]}, "/blockers"),
+        ({"command": ["/da"], "text": ["decisions extra"]}, "/decisions"),
+        ({"command": ["/da"], "text": ["nope"]}, "/da"),
+        ({"command": ["/da"], "text": [""]}, "/da"),
+        ({}, ""),
+        ({"command": ["/decisions"], "text": ["status"]}, "/decisions"),  # a per-read command wins
+    ],
+)
+def test_slack_command_name_on_the_raw_shapes(form, expected):
+    assert webhooks._slack_command_name(form) == expected
 
 
 def test_unknown_email_gets_the_team_page_hint(slack):
@@ -508,7 +593,8 @@ def test_stale_or_bad_auth_is_401_before_anything_runs(slack):
     )
     assert unsigned.status_code == 401
     assert slack.looked_up == [] and slack.reads == 0 and slack.decided == []
-    assert _command(ts=str(int(time.time()) - 299)).status_code == 200  # inside the window
+    # Inside the window, with a second of slack: the request's own latency eats into 299.
+    assert _command(ts=str(int(time.time()) - 298)).status_code == 200
 
 
 def test_non_ascii_signature_is_a_401_not_a_crash(slack):

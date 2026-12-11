@@ -1,9 +1,9 @@
-"""The read commands, shared by the Telegram bot and the Webex webhook (issue #112).
+"""The read commands, shared by the Telegram bot and the Webex / Slack webhooks (#112, #125).
 
 ``run_command`` answers the deterministic, DB-only reads. Each transport owns
-its own identity gate (Telegram: the chat is linked via ``/start``; Webex: the
-sender's email) and calls this only once the caller is known. Mutating and
-conversational commands (``/start``, ``/approve``, ``/reject``, ``/skip``,
+its own identity gate (Telegram: the chat is linked via ``/start``; Webex and
+Slack: the sender's email) and calls this only once the caller is known. Mutating
+and conversational commands (``/start``, ``/approve``, ``/reject``, ``/skip``,
 ``/ask``, ``/reset``) stay in ``telegram_bot.py``.
 """
 
@@ -270,11 +270,16 @@ def _render_forecast(sprint: Sprint, payload: dict) -> str:
     )
 
 
-async def run_command(session, text: str) -> str:
+async def run_command(
+    session, text: str, *, brief_text=BriefService.to_telegram_text
+) -> str:
     """Answer ``/help`` or one of ``READ_COMMANDS``; the unknown-command line for the rest.
 
-    ponytail: replies are Telegram-flavoured plain text (``*bold*``, emoji) and
-    Webex shows them as-is; a per-transport renderer when that bothers anyone.
+    ``brief_text`` renders ``/status`` for the transport asking: the default flattens
+    links for Telegram and Webex shows it as is; Slack passes ``BriefService.to_slack_text``.
+
+    ponytail: every other reply is Telegram-flavoured plain text (``*bold*`` is
+    Slack mrkdwn too) and Webex shows it as-is.
     """
     command = text.split(maxsplit=1)[0].split("@")[0]
     if command == "/help":
@@ -285,8 +290,7 @@ async def run_command(session, text: str) -> str:
             "No brief yet — the morning brief lands at 08:00. "
             "Generate one from the Briefs page."
             if brief is None
-            else BriefService.to_telegram_text(brief)
-            + "\n\n— full history on the Briefs page."
+            else brief_text(brief) + "\n\n— full history on the Briefs page."
         )
     if command == "/confidence":
         portfolio, sprints = await _fetch_confidence(session)

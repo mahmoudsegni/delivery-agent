@@ -261,6 +261,11 @@ async def test_status_unlinked_chat(monkeypatch):
     assert "/start <code>" in client.sent[0][1]
 
 
+def test_status_default_renderer_stays_telegram():
+    """Slack passes its own renderer (#125): the default must not drift to it."""
+    assert commands.run_command.__kwdefaults__ == {"brief_text": BriefService.to_telegram_text}
+
+
 async def test_ask_answers_question(monkeypatch):
     sent, asked, histories = await _run_ask(monkeypatch, "/ask what slipped this sprint?")
     assert asked == ["what slipped this sprint?"]
