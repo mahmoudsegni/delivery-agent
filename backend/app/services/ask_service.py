@@ -27,6 +27,11 @@ logger = logging.getLogger(__name__)
 # Only the trailing turns ride along — the snapshot dominates the budget.
 _HISTORY_WINDOW = 6
 
+# The lines every chat transport answers: a failed turn, a bare /ask, and /reset.
+ASK_FAILED = "Couldn't answer that — the LLM call failed. Try again."
+ASK_USAGE = "Usage: /ask <question> — e.g. /ask what slipped this sprint?"
+RESET_REPLY = "Fresh start — /ask has no memory now."
+
 
 class AskService:
     """Assembles the live snapshot and answers executive questions over it."""

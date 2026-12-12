@@ -1,4 +1,6 @@
-"""Celery tasks for the standup flow: scheduled start, DMs, and analysis."""
+"""Celery tasks for the standup flow: scheduled start, DMs, and analysis — plus
+the Slack ``/ask`` answer, which runs here because the LLM outruns Slack's three-second window.
+"""
 
 import asyncio
 import logging
@@ -8,7 +10,8 @@ from celery import Task
 from sqlalchemy import select
 
 from app.config import settings
-from app.integrations.slack_client import SlackClient, SlackRecipientError
+from app.integrations import standup_state
+from app.integrations.slack_client import SlackClient, SlackError, SlackRecipientError
 from app.integrations.telegram_client import TelegramClient
 from app.integrations.webex_client import (
     WebexClient,
@@ -18,6 +21,7 @@ from app.integrations.webex_client import (
 )
 from app.models.standup import StandupEntry, StandupRound
 from app.models.team import TeamMember
+from app.services.ask_service import ASK_FAILED, AskService
 from app.services.brief_service import BriefService
 from app.services.standup_service import QUESTIONS, STEPS, StandupService
 from app.tasks.celery_app import celery_app
@@ -202,3 +206,47 @@ def nudge_pending_standup(self: Task) -> dict:
     """Beat-triggered: DM members who haven't answered the open round."""
     logger.info("Nudging pending standup responders")
     return asyncio.run(_nudge())
+
+
+async def _answer_slack_ask(response_url: str, user_id: str, question: str) -> dict:
+    """One Slack ``/ask``: answer with the last turns, remember this one, replace the holding line.
+
+    Slack gives a slash command three seconds and the LLM takes longer, so the
+    webhook acknowledged already; the answer goes through the ``response_url``
+    (``replace_original``, usable for 30 minutes). History is keyed by the Slack
+    user id — the same Redis helpers Telegram keys by chat id; the two never collide.
+    """
+    redis = standup_state.get_redis()
+    try:
+        history = await standup_state.get_ask_history(redis, user_id)
+        try:
+            async with create_task_session() as session:
+                answer = (await AskService(session).answer(question, history=history))[:4000]
+            await standup_state.set_ask_history(
+                redis,
+                user_id,
+                (history or [])
+                + [
+                    {"role": "user", "content": question},
+                    {"role": "assistant", "content": answer},
+                ],
+            )
+        except Exception:  # noqa: BLE001 - answer the caller, never park the worker
+            logger.exception("Slack /ask failed for user %s", user_id)
+            answer = ASK_FAILED  # a failed turn is not remembered, as on Telegram
+        try:
+            await SlackClient(settings.slack_bot_token).respond(
+                response_url,
+                {"replace_original": True, "response_type": "ephemeral", "text": answer},
+            )
+        except SlackError as exc:  # an expired response_url: the holding line stays
+            logger.warning("Slack /ask answer for %s failed to post: %s", user_id, exc)
+        return {"status": "failed" if answer == ASK_FAILED else "answered"}
+    finally:
+        await redis.aclose()
+
+
+@celery_app.task(bind=True)
+def answer_slack_ask(self: Task, response_url: str, user_id: str, question: str) -> dict:
+    """Answer a Slack ``/ask`` off the request (the webhook already sent the holding line)."""
+    return asyncio.run(_answer_slack_ask(response_url, user_id, question))

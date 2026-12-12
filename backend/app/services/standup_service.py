@@ -499,6 +499,15 @@ class StandupService:
         member = await self.member_for_chat(chat_id)
         if member is None:
             return "This chat isn't linked yet — send /start <code>."
+        return await self.mark_member_skipped(member, reason)
+
+    async def mark_member_skipped(self, member: TeamMember, reason: str) -> str:
+        """The member-keyed half: Slack starts here, it resolves the caller by email.
+
+        Idempotent via select-then-update (the ``submit_entry`` pattern):
+        ``start_round`` pre-creates the (round, member) row, so a blind
+        merge/insert would trip ``uq_standup_entry_round_member``.
+        """
         round_ = (
             await self.db.execute(
                 select(StandupRound)

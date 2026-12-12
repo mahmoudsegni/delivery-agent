@@ -26,12 +26,28 @@ from app.integrations.commands import READ_COMMANDS
 from app.integrations.slack_client import SlackError
 from app.main import app
 from app.models.team import TeamMember
+from app.services.ask_service import ASK_USAGE, RESET_REPLY
 from app.services.brief_service import BriefService
 from app.services.standup_service import AnswerResult, StandupService
 
 SECRET, SARAH, HOOK = "slack-sec", "sarah@northwind.dev", "https://hooks.slack.com/actions/A1/2/xyz"
 TEAM_PAGE_HINT = "No team member with that email — add it on the Team page."
 FOOTER = "_Run /decisions again for the rest of the queue._"
+OUT_LINE = "You're marked out for today's standup — no more nudges 🏖"
+
+
+class _Redis:
+    """Just enough async Redis for /reset: the delete and the close, recorded."""
+
+    def __init__(self):
+        self.deleted, self.closed = [], 0
+
+    async def delete(self, key):
+        self.deleted.append(key)
+
+    async def aclose(self):
+        self.closed += 1
+
 
 # Slack's own worked example, typed byte for byte from
 # docs.slack.dev/authentication/verifying-requests-from-slack (signing secret
@@ -92,6 +108,9 @@ def slack(monkeypatch):
         reads=0,
         ran=[],
         items=[],
+        skips=[],
+        asked=[],
+        redis=_Redis(),
         db=_DB(TeamMember(name="Sarah Chen", email=SARAH)),
     )
 
@@ -128,6 +147,11 @@ def slack(monkeypatch):
     monkeypatch.setattr(webhooks, "decide_from_chat", _decide)
     monkeypatch.setattr(webhooks, "decision_items", _items)
     monkeypatch.setattr(webhooks, "close_standup_round", SimpleNamespace(delay=box.closed.append))
+    # .delay takes the three task args: a lambda, not list.append
+    monkeypatch.setattr(
+        webhooks, "answer_slack_ask", SimpleNamespace(delay=lambda *args: box.asked.append(args))
+    )
+    monkeypatch.setattr(webhooks.standup_state, "get_redis", lambda: box.redis)
     app.dependency_overrides[get_db] = _override(box.db)
     try:
         yield box
@@ -359,8 +383,10 @@ def test_help_lists_only_what_slack_answers(slack):  # the real run_command
     assert lines[0] == "Commands:"
     for read in sorted(READ_COMMANDS):  # the nine reads stay
         assert any(line.startswith(f"{read} ") for line in lines), read
-    for telegram_only in ("/start", "/approve", "/reject", "/skip", "/ask", "/reset"):
+    for telegram_only in ("/start", "/approve", "/reject"):  # linking and typed decisions
         assert not any(line.startswith(telegram_only) for line in lines), telegram_only
+    for twin in ("/skip", "/ask", "/reset"):  # the Slack twins, sequel to #125
+        assert any(line.startswith(twin) for line in lines), twin
     assert lines[-1] == "Anything else (plain text) is your standup answer."  # true in a DM (#119)
 
 
@@ -382,16 +408,60 @@ def test_the_identity_gate_comes_before_the_read(slack, monkeypatch):
 @pytest.mark.parametrize(
     ("form", "expected"),
     [
-        ({"command": ["/blockers"]}, "/blockers"),
-        ({"command": ["/da"], "text": ["decisions extra"]}, "/decisions"),
-        ({"command": ["/da"], "text": ["nope"]}, "/da"),
-        ({"command": ["/da"], "text": [""]}, "/da"),
-        ({}, ""),
-        ({"command": ["/decisions"], "text": ["status"]}, "/decisions"),  # a per-read command wins
+        ({"command": ["/blockers"]}, ("/blockers", "")),
+        ({"command": ["/da"], "text": ["decisions extra"]}, ("/decisions", "extra")),
+        ({"command": ["/da"], "text": ["nope"]}, ("/da", "nope")),
+        ({"command": ["/da"], "text": [""]}, ("/da", "")),
+        ({}, ("", "")),
+        ({"command": ["/decisions"], "text": ["status"]}, ("/decisions", "status")),  # a per-read command wins
+        ({"command": ["/skip"], "text": ["out sick"]}, ("/skip", "out sick")),
+        ({"command": ["/da"], "text": ["ask what slipped?"]}, ("/ask", "what slipped?")),
     ],
 )
 def test_slack_command_name_on_the_raw_shapes(form, expected):
     assert webhooks._slack_command_name(form) == expected
+
+
+# --- /skip, /ask and /reset over Slack (sequel to #125) ---
+
+
+def _patch_skip(monkeypatch, box):
+    """StandupService.mark_member_skipped -> a recorder (the real one needs the DB)."""
+    async def _skip(self, member, reason):
+        box.skips.append((member, reason))
+        return OUT_LINE
+
+    monkeypatch.setattr(StandupService, "mark_member_skipped", _skip)
+
+
+def test_skip_marks_the_caller_out_by_member(slack, monkeypatch):
+    _patch_skip(monkeypatch, slack)
+    expected = {"response_type": "ephemeral", "text": OUT_LINE}
+    assert _command(command="/skip", text="out sick").json() == expected
+    assert _command(command="/da", text="skip").json() == expected  # one command fronting it all
+    assert slack.skips == [(slack.db.member, "out sick"), (slack.db.member, "")]  # bare = default reason
+
+
+def test_ask_is_answered_off_the_request(slack):
+    holding = {"response_type": "ephemeral", "text": webhooks._ASK_HOLDING}
+    assert _command(command="/ask", text="what slipped?").json() == holding
+    assert _command(command="/da", text="ask what slipped?").json() == holding
+    assert slack.asked == [(HOOK, "U1", "what slipped?")] * 2  # the worker answers via response_url
+    assert _command(command="/ask").json() == {"response_type": "ephemeral", "text": ASK_USAGE}
+    assert len(slack.asked) == 2  # no question, nothing dispatched
+
+
+def test_reset_clears_the_ask_memory(slack):
+    assert _command(command="/reset").json() == {"response_type": "ephemeral", "text": RESET_REPLY}
+    assert slack.redis.deleted == ["telegram:ask:U1"] and slack.redis.closed == 1  # the full key
+
+
+def test_the_identity_gate_comes_before_skip_ask_and_reset(slack, monkeypatch):
+    _patch_skip(monkeypatch, slack)
+    hint = {"response_type": "ephemeral", "text": TEAM_PAGE_HINT}
+    for form in ({"command": "/skip"}, {"command": "/ask", "text": "q"}, {"command": "/reset"}):
+        assert _command(user_id="U9", **form).json() == hint, form
+    assert slack.skips == [] and slack.asked == [] and slack.redis.deleted == []
 
 
 def test_unknown_email_gets_the_team_page_hint(slack):
@@ -614,9 +684,10 @@ def test_not_live_answers_the_notice_and_touches_nothing(slack, monkeypatch):
     monkeypatch.setattr(settings, "slack_live", False)
     notice = {"response_type": "ephemeral", "text": webhooks._SLACK_NOT_LIVE}
     assert _command().json() == notice
+    assert _command(command="/ask", text="q").json() == notice  # no LLM spend while not live
     assert _action(_click("approve:00000001")).json() == notice
     assert slack.looked_up == [] and slack.reads == 0 and slack.decided == []
-    assert slack.responded == []
+    assert slack.asked == [] and slack.responded == []
 
 
 def test_unconfigured_is_503(slack, monkeypatch):

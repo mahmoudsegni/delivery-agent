@@ -31,7 +31,7 @@ from app.integrations import standup_state
 from app.integrations.commands import READ_COMMANDS, run_command
 from app.integrations.telegram_client import TelegramClient
 from app.models.proposal import Proposal
-from app.services.ask_service import AskService
+from app.services.ask_service import ASK_FAILED, ASK_USAGE, RESET_REPLY, AskService
 from app.services.proposal_executor import apply_decision
 from app.services.standup_service import StandupService
 from app.tasks.db import create_task_session
@@ -152,7 +152,7 @@ async def handle_update(update: dict, client: TelegramClient) -> None:
                 else:
                     parts = text.split(maxsplit=1)
                     if len(parts) < 2 or not parts[1].strip():
-                        reply = "Usage: /ask <question> — e.g. /ask what slipped this sprint?"
+                        reply = ASK_USAGE
                     else:
                         question = parts[1].strip()
                         redis = standup_state.get_redis()
@@ -173,7 +173,7 @@ async def handle_update(update: dict, client: TelegramClient) -> None:
                             )
                         except Exception:  # noqa: BLE001 - one bad update must not kill the loop
                             logger.exception("AskService failed for chat %s", chat_id)
-                            reply = "Couldn't answer that — the LLM call failed. Try again."
+                            reply = ASK_FAILED
                         finally:
                             await redis.aclose()
             elif command == "/reset":
@@ -185,7 +185,7 @@ async def handle_update(update: dict, client: TelegramClient) -> None:
                         await standup_state.delete_ask_history(r, chat_id)
                     finally:
                         await r.aclose()
-                    reply = "Fresh start — /ask has no memory now."
+                    reply = RESET_REPLY
             else:  # /help and unknown commands — ungated, as today
                 reply = await run_command(session, text)
             await client.send_message(chat_id, reply)

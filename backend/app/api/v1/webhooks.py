@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.exec import DecisionItem, decision_items
 from app.config import settings
 from app.database import get_db
+from app.integrations import standup_state
 from app.integrations.commands import (
     _DECISION_CAP,
     _HELP_TEXT,
@@ -28,9 +29,10 @@ from app.integrations.slack_client import SlackClient, SlackError
 from app.integrations.telegram_bot import _DECISION_USAGE, decide_from_chat
 from app.integrations.webex_client import WebexClient
 from app.models.team import TeamMember
+from app.services.ask_service import ASK_USAGE, RESET_REPLY
 from app.services.brief_service import BriefService
 from app.services.standup_service import StandupService
-from app.tasks.standup_tasks import close_standup_round
+from app.tasks.standup_tasks import answer_slack_ask, close_standup_round
 from app.tasks.tfs_tasks import sync_tfs_tasks
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -109,25 +111,31 @@ async def webex_webhook(request: Request, db: AsyncSession = Depends(get_db)) ->
 _SLACK_MAX_SKEW = 300  # seconds between Slack's timestamp header and now (its own replay advice)
 _SLACK_NOT_LIVE = "Delivery Agent is not live on Slack yet — set SLACK_LIVE=true."
 _SLACK_RECEIPT_FOOTER = "_Run /decisions again for the rest of the queue._"
-_SLACK_KNOWN = READ_COMMANDS | {"/help"}
-# What Slack does not answer: linking, typed approvals and /ask live on Telegram.
-_TELEGRAM_ONLY = ("/start", "/approve", "/reject", "/skip", "/ask", "/reset")
+_SLACK_KNOWN = READ_COMMANDS | {"/help", "/skip", "/ask", "/reset"}
+# What Slack does not answer: linking, and typed approvals — the buttons decide (#120).
+_TELEGRAM_ONLY = ("/start", "/approve", "/reject")
 _SLACK_HELP = "\n".join(
     line for line in _HELP_TEXT.splitlines() if not line.startswith(_TELEGRAM_ONLY)
 )
 _DENY_FORM_FAILED = (
     "Couldn't open the reason form — try again in a moment, or deny it on the Proposals page."
 )
+# The LLM outruns Slack's three-second window: this goes back at once, the worker
+# replaces it with the answer through the response_url.
+_ASK_HOLDING = "Thinking — the answer replaces this line in a moment."
 
 
-def _slack_command_name(form: dict[str, list[str]]) -> str:
-    """The read the caller typed: ``/blockers`` from a per-read slash command, or the
-    first word of ``text`` when one command fronts them all ("/da blockers")."""
+def _slack_command_name(form: dict[str, list[str]]) -> tuple[str, str]:
+    """``(command, what follows it)``: ``("/skip", "out sick")`` from a per-command
+    slash command, or from one command that fronts them all ("/da skip out sick")."""
     command = form.get("command", [""])[0].strip()
+    text = form.get("text", [""])[0].strip()
     if command in _SLACK_KNOWN:
-        return command
-    first = form.get("text", [""])[0].split(maxsplit=1)
-    return f"/{first[0]}" if first and f"/{first[0]}" in _SLACK_KNOWN else command
+        return command, text
+    first = text.split(maxsplit=1)
+    if first and f"/{first[0]}" in _SLACK_KNOWN:
+        return f"/{first[0]}", first[1] if len(first) > 1 else ""
+    return command, text
 
 
 def slack_signature(secret: str, timestamp: str, body: bytes) -> str:
@@ -192,19 +200,38 @@ async def _member_for_slack_user(
 
 async def _slack_command(db: AsyncSession, form: dict[str, list[str]]) -> dict[str, Any]:
     """A slash command answers ephemeral (only the caller sees it): ``/decisions`` with its
-    buttons, the Slack help, or a read through the shared ``run_command`` (#125)."""
+    buttons, the Slack help, a read through the shared ``run_command`` (#125), ``/skip``,
+    ``/reset`` — and ``/ask``, whose answer the worker posts a moment later."""
     if form.get("ssl_check"):  # Slack's certificate probe: confirm receipt, nothing else
         return {}
     client = SlackClient(settings.slack_bot_token)
-    if await _member_for_slack_user(db, client, form["user_id"][0]) is None:
+    member = await _member_for_slack_user(db, client, form["user_id"][0])
+    if member is None:
         return {"response_type": "ephemeral", "text": _TEAM_PAGE_HINT}
-    command = _slack_command_name(form)
+    command, rest = _slack_command_name(form)
     if command == "/decisions":
         text, blocks = _decision_message(await decision_items(db), datetime.now(timezone.utc))
         return {"response_type": "ephemeral", "text": text, "blocks": blocks}
-    reply = _SLACK_HELP if command == "/help" else await run_command(
-        db, command, brief_text=BriefService.to_slack_text
-    )
+    if command == "/skip":
+        reply = await StandupService(db).mark_member_skipped(member, rest)
+    elif command == "/ask":
+        if not rest:
+            return {"response_type": "ephemeral", "text": ASK_USAGE}
+        # The caller is resolved; the worker answers through the response_url
+        # (replace_original) and remembers the turn under the Slack user id.
+        answer_slack_ask.delay(form["response_url"][0], form["user_id"][0], rest)
+        return {"response_type": "ephemeral", "text": _ASK_HOLDING}
+    elif command == "/reset":
+        r = standup_state.get_redis()
+        try:
+            await standup_state.delete_ask_history(r, form["user_id"][0])
+        finally:
+            await r.aclose()
+        reply = RESET_REPLY
+    else:
+        reply = _SLACK_HELP if command == "/help" else await run_command(
+            db, command, brief_text=BriefService.to_slack_text
+        )
     return {"response_type": "ephemeral", "text": reply}
 
 
@@ -341,7 +368,8 @@ async def _slack_event(db: AsyncSession, event: dict[str, Any]) -> dict[str, Any
 @router.post("/slack")
 async def slack_webhook(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """Signed Slack request → the decision queue with Approve / Deny buttons, a read
-    command, one of those clicks, a submitted reason form, or a standup answer.
+    command, /skip / /ask / /reset, one of those clicks, a submitted reason form,
+    or a standup answer.
 
     Identity is the caller's email via ``users.info``, matched like the Webex
     route. ``SLACK_LIVE`` stays the one switch: the handshake passes, and until

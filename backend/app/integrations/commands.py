@@ -3,8 +3,9 @@
 ``run_command`` answers the deterministic, DB-only reads. Each transport owns
 its own identity gate (Telegram: the chat is linked via ``/start``; Webex and
 Slack: the sender's email) and calls this only once the caller is known. Mutating
-and conversational commands (``/start``, ``/approve``, ``/reject``, ``/skip``,
-``/ask``, ``/reset``) stay in ``telegram_bot.py``.
+and conversational commands (``/start``, ``/approve``, ``/reject``) stay in
+``telegram_bot.py`` — on Slack the buttons decide; ``/skip``, ``/ask`` and ``/reset``
+have Slack twins in the webhook.
 """
 
 from datetime import datetime, timedelta, timezone

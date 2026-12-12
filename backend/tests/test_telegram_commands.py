@@ -463,6 +463,20 @@ async def test_skip_without_open_round():
     assert "No open standup round" in reply
 
 
+async def test_skip_by_member_needs_no_chat_lookup():
+    session = _ScriptedSession([_open_round(), None])  # two queries only: the round, then the entry
+    reply = await StandupService(session).mark_member_skipped(_member(), "pto")
+    assert "out for today's standup" in reply
+    entry, = session.added
+    assert entry.raw_text == {"skipped": True, "reason": "pto"}
+
+
+async def test_skip_by_member_without_open_round():
+    session = _ScriptedSession([None])
+    reply = await StandupService(session).mark_member_skipped(_member(), "pto")
+    assert "No open standup round" in reply
+
+
 async def _run_skip(monkeypatch, text, *, member=True):
     calls = []
 
