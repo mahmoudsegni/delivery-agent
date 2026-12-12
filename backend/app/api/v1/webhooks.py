@@ -42,6 +42,24 @@ logger = logging.getLogger(__name__)
 _TEAM_PAGE_HINT = "No team member with that email — add it on the Team page."
 
 
+async def _verify(
+    request: Request, secret: str, header: str, prefix: str, digest=hashlib.sha256
+) -> bytes:
+    """401 unless request[header] == prefix + HMAC(raw body, secret); returns the body.
+
+    One verifier for the provider webhooks (GitHub, Jira, Linear: HMAC-SHA256)
+    and the Webex route (HMAC-SHA1). Compare bytes: a non-ASCII header would
+    make compare_digest raise on str.
+    """
+    body = await request.body()
+    expected = prefix + hmac.new(secret.encode(), body, digest).hexdigest()
+    if not hmac.compare_digest(
+        request.headers.get(header, "").encode(), expected.encode()
+    ):
+        raise HTTPException(401, "Bad signature")
+    return body
+
+
 @router.post("/github", status_code=202)
 async def github_webhook(request: Request) -> dict[str, str]:
     """Signed GitHub event → schedule a backlog sync (issue #84).
@@ -51,15 +69,37 @@ async def github_webhook(request: Request) -> dict[str, str]:
     """
     if settings.integration_provider != "github" or not settings.github_webhook_secret:
         raise HTTPException(503, "GitHub provider or webhook secret not configured")
-    body = await request.body()
-    expected = "sha256=" + hmac.new(
-        settings.github_webhook_secret.encode(), body, hashlib.sha256
-    ).hexdigest()
-    # Compare bytes: a non-ASCII header would make compare_digest raise on str.
-    if not hmac.compare_digest(
-        request.headers.get("X-Hub-Signature-256", "").encode(), expected.encode()
-    ):
-        raise HTTPException(401, "Bad signature")
+    await _verify(request, settings.github_webhook_secret, "X-Hub-Signature-256", "sha256=")
+    sync_tfs_tasks.delay()
+    return {"status": "sync_scheduled"}
+
+
+@router.post("/jira", status_code=200)
+async def jira_webhook(request: Request) -> dict[str, str]:
+    """Signed Jira admin webhook → schedule a backlog sync (the #84 shape).
+
+    ``X-Hub-Signature: sha256=<hex>`` (WebSub's ``method=signature``). Only the
+    signature is checked; the payload is never parsed.
+    """
+    if settings.integration_provider != "jira" or not settings.jira_webhook_secret:
+        raise HTTPException(503, "Jira provider or webhook secret not configured")
+    await _verify(request, settings.jira_webhook_secret, "X-Hub-Signature", "sha256=")
+    # ponytail: like every provider route, one sync per event — a Jira bulk edit
+    # queues one each; coalesce (a Redis "sync pending" flag) if that floods the worker.
+    sync_tfs_tasks.delay()
+    return {"status": "sync_scheduled"}
+
+
+@router.post("/linear", status_code=200)
+async def linear_webhook(request: Request) -> dict[str, str]:
+    """Signed Linear webhook → schedule a backlog sync (the #84 shape).
+
+    ``Linear-Signature: <hex>``, no prefix. 200 because Linear counts any other
+    status as a failed delivery and retries it three times.
+    """
+    if settings.integration_provider != "linear" or not settings.linear_webhook_secret:
+        raise HTTPException(503, "Linear provider or webhook secret not configured")
+    await _verify(request, settings.linear_webhook_secret, "Linear-Signature", "")
     sync_tfs_tasks.delay()
     return {"status": "sync_scheduled"}
 
@@ -76,13 +116,9 @@ async def webex_webhook(request: Request, db: AsyncSession = Depends(get_db)) ->
         raise HTTPException(
             503, "Webex inbound not configured (WEBEX_BOT_TOKEN + WEBEX_WEBHOOK_SECRET + APP_PUBLIC_URL)"
         )
-    body = await request.body()
-    expected = hmac.new(settings.webex_webhook_secret.encode(), body, hashlib.sha1).hexdigest()
-    # Compare bytes: a non-ASCII header would make compare_digest raise on str.
-    if not hmac.compare_digest(
-        request.headers.get("X-Spark-Signature", "").encode(), expected.encode()
-    ):
-        raise HTTPException(401, "Bad signature")
+    body = await _verify(
+        request, settings.webex_webhook_secret, "X-Spark-Signature", "", hashlib.sha1
+    )
     event = json.loads(body)
     if event.get("resource") != "messages" or event.get("event") != "created":
         return {"ignored": True}

@@ -176,6 +176,12 @@ everything else — the shared `x-backend-env` anchor in `docker-compose.yml`
 passes them to every backend service, and `tests/test_env_drift.py` keeps that
 list complete.
 
+Optional instant sync on webhook: GitHub (`X-Hub-Signature-256`), Jira
+(`X-Hub-Signature`) and Linear (`Linear-Signature`) each POST to
+`/api/v1/webhooks/<provider>`, verified as an HMAC-SHA256 of the raw body
+with that provider's `*_WEBHOOK_SECRET`, and answered by scheduling the same
+backlog sync the periodic pull runs. No payload is parsed.
+
 Chat transports: Telegram = standups + commands; Slack = morning brief + approved
 standup digest + watchdog DMs + standup questions answered right in the DM + inbound
 read commands (`/help … /usage`, `/status … /decisions`: one slash command per read,

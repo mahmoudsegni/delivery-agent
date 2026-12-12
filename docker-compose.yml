@@ -44,9 +44,11 @@ x-backend-env: &backend-env
   JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
   JIRA_JQL: ${JIRA_JQL:-ORDER BY updated DESC}
   JIRA_REVIEW_STATUSES: ${JIRA_REVIEW_STATUSES:-In Review,Review,Code Review}
+  JIRA_WEBHOOK_SECRET: ${JIRA_WEBHOOK_SECRET:-}
   LINEAR_API_KEY: ${LINEAR_API_KEY:-}
   LINEAR_TEAM_KEY: ${LINEAR_TEAM_KEY:-}
   LINEAR_REVIEW_STATUSES: ${LINEAR_REVIEW_STATUSES:-In Review,Review,Code Review}
+  LINEAR_WEBHOOK_SECRET: ${LINEAR_WEBHOOK_SECRET:-}
   # Periodic external-task auto-sync. Off by default (the mock provider
   # floods the DB). Set TASK_SYNC_ENABLED=true to schedule the pull.
   TASK_SYNC_ENABLED: ${TASK_SYNC_ENABLED:-false}

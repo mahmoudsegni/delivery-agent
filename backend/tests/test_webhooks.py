@@ -1,4 +1,4 @@
-"""Pure tests for the GitHub webhook (issue #84): no network, no DB, no broker.
+"""Pure tests for the provider webhooks (issues #84, #86): no network, no DB, no broker.
 
 TestClient drives the real middleware stack; the celery task's .delay is
 swapped for a recorder so "scheduled" means "called", never "ran".
@@ -86,6 +86,104 @@ def test_webhook_bypasses_the_passcode_gate(client, dispatched, github_on):
     settings.passcode = "sesame"
     try:
         assert _post(client).status_code == 202
+    finally:
+        settings.passcode = ""
+    assert dispatched == [1]
+
+
+# --- Jira + Linear webhooks (issue #86): one shared verifier, three routes ---
+
+JIRA_SECRET = "It's a Secret to Everybody"  # Atlassian's published test vector
+JIRA_BODY = b"Hello World!"
+ATLASSIAN_SIGNATURE = "a4771c39fbe90f317c7824e83ddef3caae9cb3d976c214ace1f2937e133263c9"
+
+
+def _hmac_hex(body: bytes, secret: str) -> str:
+    return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+@pytest.fixture()
+def jira_on():
+    before = (settings.integration_provider, settings.jira_webhook_secret)
+    settings.integration_provider, settings.jira_webhook_secret = "jira", JIRA_SECRET
+    yield
+    settings.integration_provider, settings.jira_webhook_secret = before
+
+
+@pytest.fixture()
+def linear_on():
+    before = (settings.integration_provider, settings.linear_webhook_secret)
+    settings.integration_provider, settings.linear_webhook_secret = "linear", SECRET
+    yield
+    settings.integration_provider, settings.linear_webhook_secret = before
+
+
+def _post_jira(client, header="X-Hub-Signature", value=None):
+    return client.post(
+        "/api/v1/webhooks/jira",
+        content=JIRA_BODY,
+        headers={} if value is None else {header: value},
+    )
+
+
+def _post_linear(client, value=None):
+    return client.post(
+        "/api/v1/webhooks/linear",
+        content=BODY,
+        headers={} if value is None else {"Linear-Signature": value},
+    )
+
+
+def test_jira_valid_signature_schedules_sync(client, dispatched, jira_on):
+    # secret, payload and header exactly as Atlassian prints them.
+    assert _hmac_hex(JIRA_BODY, JIRA_SECRET) == ATLASSIAN_SIGNATURE
+    r = _post_jira(client, value="sha256=" + ATLASSIAN_SIGNATURE)
+    assert r.status_code == 200 and r.json() == {"status": "sync_scheduled"}
+    assert dispatched == [1]
+
+
+def test_jira_rejects_every_other_shape(client, dispatched, jira_on):
+    good = "sha256=" + ATLASSIAN_SIGNATURE
+    assert _post_jira(client, value="sha256=" + "0" * 64).status_code == 401  # other secret
+    assert _post_jira(client).status_code == 401  # no header
+    assert _post_jira(client, header="X-Hub-Signature-256", value=good).status_code == 401
+    assert _post_jira(client, value=ATLASSIAN_SIGNATURE).status_code == 401  # bare hex
+    assert dispatched == []
+
+
+def test_linear_valid_signature_schedules_sync(client, dispatched, linear_on):
+    r = _post_linear(client, value=_hmac_hex(BODY, SECRET))
+    assert r.status_code == 200 and r.json() == {"status": "sync_scheduled"}
+    assert dispatched == [1]
+
+
+def test_linear_rejects_a_prefixed_signature(client, dispatched, linear_on):
+    # Formats differ per vendor: Linear signs bare hex, so a sha256= prefix is
+    # not its format even when the digest is right.
+    good = _hmac_hex(BODY, SECRET)
+    assert _post_linear(client, value="sha256=" + good).status_code == 401
+    assert _post_linear(client, value=_hmac_hex(BODY, "other")).status_code == 401
+    assert _post_linear(client).status_code == 401
+    assert dispatched == []
+
+
+def test_jira_and_linear_without_provider_or_secret_are_503(client, dispatched, jira_on):
+    settings.jira_webhook_secret = ""  # provider on, secret missing
+    assert _post_jira(client, value="sha256=x").status_code == 503
+    settings.jira_webhook_secret, settings.integration_provider = JIRA_SECRET, "mock"
+    assert _post_jira(client, value="sha256=" + ATLASSIAN_SIGNATURE).status_code == 503
+    settings.integration_provider, settings.linear_webhook_secret = "linear", ""
+    assert _post_linear(client, value="x").status_code == 503
+    settings.linear_webhook_secret, settings.integration_provider = SECRET, "jira"
+    assert _post_linear(client, value=_hmac_hex(BODY, SECRET)).status_code == 503
+    assert dispatched == []
+
+
+def test_jira_webhook_bypasses_the_passcode_gate(client, dispatched, jira_on):
+    # Same exemption prefix for all three: /api/v1/webhooks (main.py).
+    settings.passcode = "sesame"
+    try:
+        assert _post_jira(client, value="sha256=" + ATLASSIAN_SIGNATURE).status_code == 200
     finally:
         settings.passcode = ""
     assert dispatched == [1]

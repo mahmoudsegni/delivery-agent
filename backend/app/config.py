@@ -128,6 +128,9 @@ class Settings(BaseSettings):
     # Comma-separated status names that mean "review" whatever their
     # statusCategory says.
     jira_review_statuses: str = "In Review,Review,Code Review"
+    # Optional: lets a Jira admin webhook (POST /api/v1/webhooks/jira) trigger
+    # an instant backlog sync instead of waiting for the periodic pull (#86).
+    jira_webhook_secret: str = ""
 
     # Linear (INTEGRATION_PROVIDER=linear)
     # API key auth (Settings -> Security & access); team key scopes writes
@@ -137,6 +140,9 @@ class Settings(BaseSettings):
     # Comma-separated workflow state names that mean "review" whatever
     # their type says.
     linear_review_statuses: str = "In Review,Review,Code Review"
+    # Optional: lets a Linear webhook (POST /api/v1/webhooks/linear) trigger
+    # an instant backlog sync. Signing secret = the webhook's detail page.
+    linear_webhook_secret: str = ""
 
     tfs_sync_interval: int = 300  # periodic pull interval (seconds)
     # Whether the periodic beat job auto-pulls from the external task provider.
