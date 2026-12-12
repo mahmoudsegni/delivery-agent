@@ -19,7 +19,7 @@ from app.integrations.webex_client import (
     can_deliver,
     is_reachable,
 )
-from app.models.standup import StandupEntry, StandupRound
+from app.models.standup import StandupRound
 from app.models.team import TeamMember
 from app.services.ask_service import ASK_FAILED, AskService
 from app.services.brief_service import BriefService
@@ -149,17 +149,17 @@ async def _nudge() -> dict:
         ).scalar_one_or_none()
         if round_ is None:
             return {"skipped": "no_open_round"}
-        members = await StandupService(session).members_to_prompt()
-        answered = set(
-            (
-                await session.execute(
-                    select(StandupEntry.member_id).where(
-                        StandupEntry.round_id == round_.id
-                    )
-                )
-            ).scalars()
-        )
-        pending = [m for m in members if m.id not in answered]
+        service = StandupService(session)
+        members = await service.members_to_prompt()
+        # Having an entry is not having answered: start_round pre-creates one
+        # per prompted member. An entry owes nothing once it is completed (all
+        # three answers in) or marked out (/skip writes raw_text["skipped"]).
+        quiet = {
+            e.member_id
+            for e in await service.get_entries(round_.id)
+            if e.completed or (e.raw_text or {}).get("skipped")
+        }
+        pending = [m for m in members if m.id not in quiet]
         if not pending:
             return {"skipped": "all_answered"}
 

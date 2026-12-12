@@ -10,7 +10,7 @@ import uuid
 
 from app.config import settings
 from app.integrations import standup_state
-from app.models.standup import StandupRound
+from app.models.standup import StandupEntry, StandupRound
 from app.models.team import TeamMember
 from app.services.standup_service import StandupService
 from app.tasks import standup_tasks
@@ -25,6 +25,9 @@ class FakeResult:
         return self._scalar
 
     def scalars(self):
+        return self  # get_entries reads result.scalars().all()
+
+    def all(self):
         return self._scalars
 
 
@@ -104,9 +107,9 @@ class RecordingTelegram:
         self.sent.append((chat_id, text))
 
 
-async def _run_nudge(monkeypatch, *, round_, members, answered_ids):
+async def _run_nudge(monkeypatch, *, round_, members, entries):
     monkeypatch.setattr(standup_tasks, "create_task_session", lambda: _fake_ctx(
-        [FakeResult(scalar=round_), FakeResult(scalars=answered_ids)]
+        [FakeResult(scalar=round_), FakeResult(scalars=entries)]
     ))
     if round_ is not None:
         monkeypatch.setattr(
@@ -124,23 +127,57 @@ async def _run_nudge(monkeypatch, *, round_, members, answered_ids):
     return await standup_tasks._nudge(), RecordingTelegram.sent, wx_sent
 
 
-async def test_nudge_dmss_only_members_without_entry(monkeypatch):
+def _entries(*members):
+    """Rows the way ``start_round`` pre-creates them: one per prompted member,
+    nobody answered yet (#129: having an entry is not having answered)."""
+    return [
+        StandupEntry(member_id=m.id, completed=False, raw_text={"messages": []})
+        for m in members
+    ]
+
+
+def _out(entry):
+    """What ``mark_member_skipped`` leaves behind: ``completed`` stays False."""
+    entry.raw_text = {"messages": [], "skipped": True, "reason": "pto"}
+    return entry
+
+
+async def test_nudge_reaches_members_who_only_have_the_pre_created_entry(monkeypatch):
+    # #129: start_round creates an entry per member before anyone answers, so
+    # "has an entry" counted everyone as answered and nobody was ever nudged.
     round_ = _round()
-    answered, pending = _member("Sarah Chen"), _member("Tom Okafor")
+    members = [_member("Sarah Chen"), _member("Tom Okafor")]
     result, tg_sent, wx_sent = await _run_nudge(
-        monkeypatch, round_=round_, members=[answered, pending],
-        answered_ids=[answered.id],
+        monkeypatch, round_=round_, members=members, entries=_entries(*members),
     )
-    assert result == {"round_id": round_.id, "nudged": 1, "skipped": []}
-    assert len(wx_sent) == 1 and wx_sent[0][0] == pending.email  # webex fallback
+    assert result == {"round_id": round_.id, "nudged": 2, "skipped": []}
+    assert [email for email, _ in wx_sent] == [m.email for m in members]
     assert not tg_sent
 
 
-async def test_nudge_skips_when_all_answered(monkeypatch):
-    member = _member("Sarah Chen")
+async def test_nudge_dmss_only_members_still_owing(monkeypatch):
     round_ = _round()
+    answered, out, silent = (
+        _member("Sarah Chen"), _member("Tom Okafor"), _member("Jonah Klein"),
+    )
+    entries = _entries(answered, out, silent)
+    entries[0].completed = True  # record_answer on the last step
+    _out(entries[1])  # /skip
     result, tg_sent, wx_sent = await _run_nudge(
-        monkeypatch, round_=round_, members=[member], answered_ids=[member.id],
+        monkeypatch, round_=round_, members=[answered, out, silent], entries=entries,
+    )
+    assert result == {"round_id": round_.id, "nudged": 1, "skipped": []}
+    assert [email for email, _ in wx_sent] == [silent.email]  # webex fallback
+    assert not tg_sent
+
+
+async def test_nudge_skips_when_everyone_answered_or_is_out(monkeypatch):
+    answered, out = _member("Sarah Chen"), _member("Tom Okafor")
+    entries = _entries(answered, out)
+    entries[0].completed = True
+    _out(entries[1])
+    result, tg_sent, wx_sent = await _run_nudge(
+        monkeypatch, round_=_round(), members=[answered, out], entries=entries,
     )
     assert result == {"skipped": "all_answered"}
     assert not tg_sent and not wx_sent
@@ -150,7 +187,7 @@ async def test_nudge_skips_without_collecting_round(monkeypatch):
     # No round result queued past the first query: if members_to_prompt were
     # called the fake session would assert on the extra query.
     result, tg_sent, wx_sent = await _run_nudge(
-        monkeypatch, round_=None, members=[], answered_ids=[],
+        monkeypatch, round_=None, members=[], entries=[],
     )
     assert result == {"skipped": "no_open_round"}
     assert not tg_sent and not wx_sent
@@ -163,7 +200,7 @@ async def test_nudge_prefers_telegram_for_linked_chats(monkeypatch):
     round_ = _round()
     result, tg_sent, wx_sent = await _run_nudge(
         monkeypatch, round_=round_, members=[linked, webex_only],
-        answered_ids=[],
+        entries=_entries(linked, webex_only),
     )
     assert result["nudged"] == 2
     assert [c for c, _ in tg_sent] == ["42"]
