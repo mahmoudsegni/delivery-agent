@@ -96,7 +96,8 @@ docker compose up -d   # first boot: migrations + fictional demo team (DB empty 
 ```
 
 Beat schedules fire in `BEAT_TIMEZONE` (IANA, default `UTC`) — set
-`BEAT_TIMEZONE=Asia/Riyadh` and `0 9 * * *` means nine in Riyadh.
+`BEAT_TIMEZONE=Asia/Riyadh` and `0 9 * * *` means nine in Riyadh. The brief,
+confidence snapshots and scheduled standups are dated in that zone too.
 
 Reset the demo data anytime: `docker compose exec backend python -m app.seed`.
 

@@ -142,9 +142,10 @@ celery_app.conf.update(
     task_default_queue="default",
 
     # Crontabs evaluate in this zone (BEAT_TIMEZONE); stored timestamps stay UTC.
-    # ponytail: only beat moves. StandupRound.scheduled_for and the LLM-budget
-    # "today" marker still read the UTC calendar date — fine for daytime crons,
-    # revisit for anything scheduled 00:00-03:00 local.
+    # Dated records (the brief, confidence snapshots, a scheduled round) carry
+    # config.team_today(). ponytail: the LLM-budget "today" marker still reads
+    # the UTC calendar day — a filter /usage and the usage strip share, not a
+    # label; move all three together if a team's day boundary matters there.
     timezone=settings.beat_timezone,
     enable_utc=True,
 

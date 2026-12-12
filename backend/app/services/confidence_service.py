@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.tools import DatabaseTools
+from app.config import team_today
 from app.models.confidence import ConfidenceSnapshot
 from app.models.sprint import Sprint
 from app.models.task import Task
@@ -136,7 +137,7 @@ class ConfidenceService:
 
         Returns ``None`` for sprints with no tasks (skipped).
         """
-        on_date = on_date or date.today()
+        on_date = on_date or team_today()
         factors = await self.compute_sprint_factors(sprint_id)
         if factors is None:
             return None

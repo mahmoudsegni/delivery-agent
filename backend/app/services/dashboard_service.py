@@ -22,6 +22,7 @@ from typing import Any, Iterable, Sequence
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import team_today
 from app.models.agent_run import AgentRun
 from app.models.brief import Brief
 from app.models.confidence import ConfidenceSnapshot
@@ -597,7 +598,7 @@ class DashboardService:
             await self.db.execute(select(func.max(ConfidenceSnapshot.snapshot_date)))
         ).scalar_one_or_none()
 
-        lag = (date.today() - last_snapshot).days if last_snapshot else None
+        lag = (team_today() - last_snapshot).days if last_snapshot else None
 
         return IntegrationHealth(
             provider=sync.provider if sync else None,

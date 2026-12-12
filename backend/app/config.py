@@ -1,5 +1,6 @@
 """Application configuration using Pydantic BaseSettings."""
 
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import field_validator
@@ -285,3 +286,15 @@ class Settings(BaseSettings):
 
 # Singleton settings instance
 settings = Settings()
+
+
+def team_today(now: datetime | None = None) -> date:
+    """The team's calendar day (BEAT_TIMEZONE): the day a dated record means.
+
+    Beat crons fire in that zone, so the brief, a confidence snapshot and a
+    scheduled round are stamped with the same zone's day. The container's own
+    date is UTC: at 08:00 in Tokyo that is still yesterday.
+    """
+    return (now or datetime.now(timezone.utc)).astimezone(
+        ZoneInfo(settings.beat_timezone)
+    ).date()

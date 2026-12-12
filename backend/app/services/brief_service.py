@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.tools import DatabaseTools
 from app.api.v1.exec import _DECIDED, _summary
+from app.config import team_today
 from app.models.brief import Brief
 from app.models.proposal import Proposal
 from app.models.standup import StandupRound
@@ -204,7 +205,7 @@ class BriefService:
         place — same row, same id, so notification dedupe keys stay stable.
         The caller owns the commit.
         """
-        on_date = on_date or date.today()
+        on_date = on_date or team_today()
         brief = await self.get_for_date(on_date)
         if brief is not None and not force:
             return brief

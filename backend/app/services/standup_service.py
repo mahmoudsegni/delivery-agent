@@ -13,7 +13,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.config import settings, team_today
 from app.integrations import standup_state
 from app.integrations.telegram_client import TelegramClient
 from app.models.proposal import Proposal
@@ -362,9 +362,7 @@ class StandupService:
             status="collecting",
             trigger=trigger,
             expected_count=len(members),
-            scheduled_for=datetime.now(timezone.utc).date()
-            if trigger == "scheduled"
-            else None,
+            scheduled_for=team_today() if trigger == "scheduled" else None,
         )
         self.db.add(round_)
         await self.db.flush()  # get round_.id
