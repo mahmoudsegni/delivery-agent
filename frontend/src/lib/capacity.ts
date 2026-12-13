@@ -32,6 +32,29 @@ export function countWorkdays(start: string, end: string): number {
 }
 
 /**
+ * Workdays an absence list covers inside [start, end] — a day counts once
+ * however many entries cover it. Same union as absent_workdays in
+ * backend/app/services/team_service.py; the rail must not disagree with the server.
+ */
+export function absentWorkdays(
+  absences: { starts_on: string; ends_on: string }[],
+  start: string,
+  end: string,
+): number {
+  const days = new Set<string>();
+  for (const a of absences) {
+    const from = a.starts_on > start ? a.starts_on : start;
+    const to = a.ends_on < end ? a.ends_on : end;
+    const last = new Date(`${to}T00:00:00Z`);
+    for (let d = new Date(`${from}T00:00:00Z`); d <= last; d.setUTCDate(d.getUTCDate() + 1)) {
+      const day = d.getUTCDay();
+      if (day !== 0 && day !== 6) days.add(d.toISOString().slice(0, 10));
+    }
+  }
+  return days.size;
+}
+
+/**
  * True when an absence window overlaps [start, end] (inclusive ISO dates).
  * One definition so the rail's proration and the time-off list never disagree.
  */

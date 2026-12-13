@@ -27,17 +27,21 @@ def count_workdays(start: date, end: date) -> int:
 
 
 def absent_workdays(absences, sprint_start: date | None, sprint_end: date | None) -> int:
-    """Workdays lost to absences inside the sprint window (clipped to it)."""
+    """Workdays lost to absences inside the sprint window (clipped to it).
+
+    A day counts once however many entries cover it: "Vacation 2-6 Nov" plus
+    "Day off 4 Nov" is five workdays off, not six.
+    """
     if sprint_start is None or sprint_end is None:
         return 0
-    total = 0
+    days: set[date] = set()
     for a in absences:
-        start, end = max(a.starts_on, sprint_start), min(a.ends_on, sprint_end)
-        # ponytail: overlapping absences double-count; merge ranges if people
-        # start entering them that way.
-        if start <= end:
-            total += count_workdays(start, end)
-    return total
+        cursor, end = max(a.starts_on, sprint_start), min(a.ends_on, sprint_end)
+        while cursor <= end:
+            if cursor.weekday() < 5:
+                days.add(cursor)
+            cursor += timedelta(days=1)
+    return len(days)
 
 
 def effective_capacity_hours(member: TeamMember, sprint, absences) -> int:

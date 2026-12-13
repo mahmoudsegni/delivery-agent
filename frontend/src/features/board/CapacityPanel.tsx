@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { PERSON_WIP_LIMIT, wipBreached } from '../../lib/boardColumns';
-import { DEFAULT_CAPACITY_HOURS, WORKDAY_HOURS, countWorkdays, currentSprintId, overlapsWindow } from '../../lib/capacity';
+import { DEFAULT_CAPACITY_HOURS, WORKDAY_HOURS, absentWorkdays, currentSprintId, overlapsWindow } from '../../lib/capacity';
 import type { Sprint } from '../../types';
 import { useAbsences, useCreateAbsence, useDeleteAbsence, useSprints, useTasks, useTeamMembers } from '../../hooks/useApi';
 
@@ -65,16 +65,11 @@ export function CapacityPanel({ sprintId }: CapacityPanelProps) {
   // Dated time off prorates the bar: same 8h-per-workday math the backend
   // applies to team-load and the agent's sprint drafts.
   const { data: absences = [] } = useAbsences(scopedSprint?.start_date, scopedSprint?.end_date);
-  const daysOffByMember = new Map<string, number>();
+  const absencesByMember = new Map<string, typeof absences>();
   if (scopedSprint) {
     for (const a of absences) {
       if (!overlapsWindow(a, scopedSprint.start_date, scopedSprint.end_date)) continue;
-      const start = a.starts_on > scopedSprint.start_date ? a.starts_on : scopedSprint.start_date;
-      const end = a.ends_on < scopedSprint.end_date ? a.ends_on : scopedSprint.end_date;
-      daysOffByMember.set(
-        a.member_id,
-        (daysOffByMember.get(a.member_id) || 0) + countWorkdays(start, end)
-      );
+      absencesByMember.set(a.member_id, [...(absencesByMember.get(a.member_id) ?? []), a]);
     }
   }
 
@@ -110,17 +105,15 @@ export function CapacityPanel({ sprintId }: CapacityPanelProps) {
       <div className="capacity-panel-list">
         {ordered.map((member) => {
           const assigned = assignedByMember.get(member.id) || 0;
-          const daysOff = daysOffByMember.get(member.id) || 0;
+          const daysOff = scopedSprint
+            ? absentWorkdays(absencesByMember.get(member.id) ?? [], scopedSprint.start_date, scopedSprint.end_date)
+            : 0;
           const wip = wipByMember.get(member.id) || 0;
           const base = member.capacity_hours_per_sprint || DEFAULT_CAPACITY_HOURS;
           const capacity = Math.max(0, base - daysOff * WORKDAY_HOURS);
           const percent = Math.min((assigned / capacity) * 100, 100);
           const overCapacity = assigned > capacity;
-          const memberAbsences = scopedSprint
-            ? absences.filter(
-                (a) => a.member_id === member.id && overlapsWindow(a, scopedSprint.start_date, scopedSprint.end_date)
-              )
-            : [];
+          const memberAbsences = absencesByMember.get(member.id) ?? [];
           return (
             <div key={member.id} className="capacity-member">
               <div className="capacity-member-name">

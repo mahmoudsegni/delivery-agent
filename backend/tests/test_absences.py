@@ -87,6 +87,31 @@ def test_multiple_absences_sum():
     assert absent_workdays([a1, a2], SPRINT.start_date, SPRINT.end_date) == 4
 
 
+def test_overlapping_entries_count_a_day_once():
+    # "Vacation 2-6 Nov" plus "Day off 4 Nov" is five workdays, not six.
+    week = FakeAbsence(date(2026, 11, 2), date(2026, 11, 6))
+    day = FakeAbsence(date(2026, 11, 4), date(2026, 11, 4))
+    assert absent_workdays([week, day], SPRINT.start_date, SPRINT.end_date) == 5
+    assert effective_capacity_hours(FakeMember(), SPRINT, [week, day]) == 60 - 5 * WORKDAY_HOURS
+
+
+def test_touching_ranges_are_one_stretch():
+    a1 = FakeAbsence(date(2026, 11, 2), date(2026, 11, 4))
+    a2 = FakeAbsence(date(2026, 11, 4), date(2026, 11, 6))
+    assert absent_workdays([a1, a2], SPRINT.start_date, SPRINT.end_date) == 5
+
+
+def test_duplicate_entry_is_not_two():
+    a = FakeAbsence(date(2026, 11, 2), date(2026, 11, 3))
+    assert absent_workdays([a, a], SPRINT.start_date, SPRINT.end_date) == 2
+
+
+def test_overlapping_entries_outside_sprint_count_zero():
+    a1 = FakeAbsence(date(2026, 10, 19), date(2026, 10, 23))
+    a2 = FakeAbsence(date(2026, 10, 21), date(2026, 10, 21))
+    assert absent_workdays([a1, a2], SPRINT.start_date, SPRINT.end_date) == 0
+
+
 def test_no_sprint_means_no_proration():
     a = FakeAbsence(date(2026, 11, 2), date(2026, 11, 13))
     assert effective_capacity_hours(FakeMember(), None, [a]) == 60

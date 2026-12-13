@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DEFAULT_CAPACITY_HOURS, currentSprintId, overlapsWindow } from './capacity';
+import { DEFAULT_CAPACITY_HOURS, absentWorkdays, currentSprintId, overlapsWindow } from './capacity';
 
 const iso = (offsetDays: number) =>
   new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
@@ -55,5 +55,42 @@ describe('overlapsWindow', () => {
   it('is false when the absence is fully before or after the window', () => {
     expect(overlapsWindow(absence, '2026-11-19', '2026-11-27')).toBe(false);
     expect(overlapsWindow(absence, '2026-11-01', '2026-11-15')).toBe(false);
+  });
+});
+
+describe('absentWorkdays', () => {
+  const start = '2026-11-02';
+  const end = '2026-11-13';
+
+  it('counts a day once however many entries cover it', () => {
+    expect(absentWorkdays([
+      { starts_on: '2026-11-02', ends_on: '2026-11-06' },
+      { starts_on: '2026-11-04', ends_on: '2026-11-04' },
+    ], start, end)).toBe(5);
+  });
+
+  it('treats touching ranges as one stretch', () => {
+    expect(absentWorkdays([
+      { starts_on: '2026-11-02', ends_on: '2026-11-04' },
+      { starts_on: '2026-11-04', ends_on: '2026-11-06' },
+    ], start, end)).toBe(5);
+  });
+
+  it('does not count a duplicate entry twice', () => {
+    expect(absentWorkdays([
+      { starts_on: '2026-11-02', ends_on: '2026-11-03' },
+      { starts_on: '2026-11-02', ends_on: '2026-11-03' },
+    ], start, end)).toBe(2);
+  });
+
+  it('counts zero for entries before the window', () => {
+    expect(absentWorkdays([
+      { starts_on: '2026-10-19', ends_on: '2026-10-23' },
+      { starts_on: '2026-10-21', ends_on: '2026-10-21' },
+    ], start, end)).toBe(0);
+  });
+
+  it('counts zero for a weekend-only entry', () => {
+    expect(absentWorkdays([{ starts_on: '2026-11-07', ends_on: '2026-11-08' }], start, end)).toBe(0);
   });
 });
