@@ -111,6 +111,7 @@ export interface Sprint {
   capacity_breakdown: Record<string, number> | null;
   velocity: number | null;
   retrospective_notes: string | null;
+  release_notes: string | null;
   created_at: string;
   updated_at: string | null;
 }
@@ -143,6 +144,7 @@ export interface SprintUpdate {
   capacity_breakdown?: Record<string, number> | null;
   velocity?: number;
   retrospective_notes?: string | null;
+  release_notes?: string | null;
 }
 
 export interface SprintListResponse {
@@ -609,6 +611,7 @@ export interface SprintDashboard {
   name: string;
   goal: string | null;
   retrospective_notes: string | null;
+  release_notes: string | null;
   start_date: string;
   end_date: string;
   status: string;

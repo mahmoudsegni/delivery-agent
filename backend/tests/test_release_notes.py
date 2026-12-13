@@ -18,6 +18,7 @@ from app.main import app
 from app.models.proposal import Proposal
 from app.models.sprint import Sprint
 from app.models.task import Task
+from app.services.proposal_executor import execute
 
 SPRINT_ID = "11111111-1111-1111-1111-111111111111"
 MARKDOWN = "## Sprint 2403\n\n### Features\n- Order status (#4105)\n"
@@ -202,3 +203,34 @@ def test_demo_mode_replays_markdown_release_notes():
     assert out.lstrip().startswith("## Sprint 2403")
     assert "### Features" in out and "#4105" in out
     assert not out.lstrip().startswith("{")  # markdown, never JSON
+
+
+def release_proposal():
+    return Proposal(
+        type="release_notes", state="approved",
+        content={"sprint_id": SPRINT_ID, "markdown": MARKDOWN},
+    )
+
+
+async def test_approve_writes_release_notes_to_sprint():
+    p = release_proposal()
+    sprint = make_sprint()
+    await execute(p, "mahmoud", FakeDB([FakeResult(sprint)]))
+    assert sprint.release_notes == MARKDOWN
+    assert sprint.retrospective_notes is None
+    assert p.state == "executed"
+    assert p.execution_result["action"] == "save_release_notes"
+    assert p.execution_result["saved"] is True
+
+
+async def test_release_notes_skips_without_session_or_sprint():
+    p = release_proposal()
+    await execute(p, "mahmoud", None)
+    assert p.execution_result["saved"] is False
+    assert p.state == "approved"
+
+    p = release_proposal()
+    await execute(p, "mahmoud", FakeDB([FakeResult(None)]))
+    assert p.execution_result["saved"] is False
+    assert "not found" in p.execution_result["note"]
+    assert p.state == "approved"

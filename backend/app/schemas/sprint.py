@@ -34,6 +34,7 @@ class SprintUpdate(BaseModel):
     capacity_breakdown: dict[str, int] | None = None
     velocity: int | None = None
     retrospective_notes: str | None = None
+    release_notes: str | None = None
 
 
 class SprintResponse(BaseModel):
@@ -52,6 +53,7 @@ class SprintResponse(BaseModel):
     capacity_breakdown: dict[str, int] | None
     velocity: int | None
     retrospective_notes: str | None
+    release_notes: str | None
     created_at: datetime
     updated_at: datetime | None
 

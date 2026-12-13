@@ -299,6 +299,7 @@ class DashboardService:
             name=sprint.name,
             goal=sprint.goal,
             retrospective_notes=sprint.retrospective_notes,
+            release_notes=sprint.release_notes,
             start_date=sprint.start_date,
             end_date=sprint.end_date,
             status=sprint.status,

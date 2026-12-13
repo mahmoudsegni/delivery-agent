@@ -162,6 +162,7 @@ export function SprintDashboard({ sprintId, onSelectSprint }: Props) {
 
       <div className="content">
         {dash.goal && <p className="dash-intro">{dash.goal}</p>}
+        {dash.release_notes && <div className="card"><Markdown text={dash.release_notes} /></div>}
         {dash.retrospective_notes && <div className="card"><Markdown text={dash.retrospective_notes} /></div>}
 
         <div className="sprint-picker">

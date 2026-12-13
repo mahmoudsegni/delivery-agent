@@ -10,6 +10,8 @@ Azure DevOps is read-only for this deployment (PUSH_ENABLED=false), so
   item) so applying the plan in ADO is a click-through, not a re-typing job.
 - retro_digest: saves the approved markdown to Sprint.retrospective_notes
   (the caller's commit makes it durable — nothing is committed here).
+- release_notes: saves the approved markdown to Sprint.release_notes — the same
+  helper and the same caller-commits rule as retro_digest.
 - scope_cut: produces the move-out checklist for the items proposed to defer
   (same read-only rule as sprint_planning — nothing moves in ADO from here).
 - standup: posts the approved digest to the team's brief rooms over every
@@ -160,17 +162,20 @@ def _scope_cut_checklist(proposal: Proposal) -> dict[str, Any]:
     }
 
 
-async def _save_retro(proposal: Proposal, db: AsyncSession | None) -> dict[str, Any]:
+async def _save_to_sprint(
+    proposal: Proposal, db: AsyncSession | None, field: str, action: str
+) -> dict[str, Any]:
+    """Write an approved draft's markdown to one sprint column (retro, release notes)."""
     content = proposal.content or {}
     sprint_id = UUID(content.get("sprint_id"))
     markdown = content.get("markdown") or ""
     if db is None:
-        return {"action": "save_retro", "saved": False, "note": "no session"}
+        return {"action": action, "saved": False, "note": "no session"}
     sprint = (await db.execute(select(Sprint).where(Sprint.id == sprint_id))).scalar_one_or_none()
     if sprint is None:
-        return {"action": "save_retro", "saved": False, "note": "sprint not found"}
-    sprint.retrospective_notes = markdown
-    return {"action": "save_retro", "saved": True, "sprint_id": str(sprint_id), "chars": len(markdown)}
+        return {"action": action, "saved": False, "note": "sprint not found"}
+    setattr(sprint, field, markdown)
+    return {"action": action, "saved": True, "sprint_id": str(sprint_id), "chars": len(markdown)}
 
 
 async def _post_digest(proposal: Proposal) -> dict[str, Any]:
@@ -217,7 +222,7 @@ async def apply_decision(
                 **(proposal.execution_result or {}), "approval_reason": reason,
             }
         # Approval does something: notify blocker owners / produce the ADO checklist / save the
-        # retro / post the standup digest.
+        # retro or release notes / post the standup digest.
         await execute(proposal, reviewer, db)
     else:
         proposal.state = "rejected"
@@ -238,7 +243,7 @@ async def execute(proposal: Proposal, approver: str, db: AsyncSession | None = N
             if result.get("sent"):
                 proposal.state = "executed"
         elif proposal.type == "retro_digest":
-            result = await _save_retro(proposal, db)
+            result = await _save_to_sprint(proposal, db, "retrospective_notes", "save_retro")
             if result.get("saved"):
                 proposal.state = "executed"
         elif proposal.type == "sprint_planning":
@@ -248,6 +253,10 @@ async def execute(proposal: Proposal, approver: str, db: AsyncSession | None = N
         elif proposal.type == "standup":
             result = await _post_digest(proposal)
             if result.get("pushed"):
+                proposal.state = "executed"
+        elif proposal.type == "release_notes":
+            result = await _save_to_sprint(proposal, db, "release_notes", "save_release_notes")
+            if result.get("saved"):
                 proposal.state = "executed"
         else:
             return

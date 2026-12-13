@@ -104,6 +104,7 @@ class SprintDashboard(BaseModel):
     name: str
     goal: str | None = None
     retrospective_notes: str | None = None
+    release_notes: str | None = None
     start_date: date
     end_date: date
     status: str

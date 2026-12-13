@@ -141,6 +141,7 @@ class SprintService:
             capacity_breakdown=sprint.capacity_breakdown,
             velocity=sprint.velocity,
             retrospective_notes=sprint.retrospective_notes,
+            release_notes=sprint.release_notes,
             created_at=sprint.created_at,
             updated_at=sprint.updated_at,
             total_tasks=total_tasks,

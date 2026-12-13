@@ -40,6 +40,7 @@ class Sprint(Base, BaseMixin):
     capacity_hours: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     velocity: Mapped[int | None] = mapped_column(Integer, nullable=True)
     retrospective_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    release_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Team capacity breakdown per member (JSON: {member_id: hours})
     capacity_breakdown: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
