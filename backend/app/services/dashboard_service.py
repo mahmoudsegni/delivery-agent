@@ -61,6 +61,7 @@ from app.schemas.dashboard import (
     WorkforcePoint,
     WorkforceTrend,
 )
+from app.tasks.heartbeat_tasks import beat_health
 from app.services.agent_analysis_service import CONTAINER_TYPES
 from app.services.confidence_service import ConfidenceService
 from app.services.sprint_service import SprintService
@@ -584,6 +585,8 @@ class DashboardService:
 
         ``sync_state`` is written by the TFS sync task and has never had a
         route. Without this, a stale dashboard looks identical to a healthy one.
+        ``scheduler`` is the beat heartbeat /health gates on (#116): a dead
+        beat pauses every brief, standup and watchdog while the numbers stay.
         """
         sync = (
             await self.db.execute(
@@ -610,6 +613,7 @@ class DashboardService:
             last_brief_date=last_brief,
             last_snapshot_date=last_snapshot,
             snapshot_lag_days=lag,
+            scheduler=await beat_health(self.db),
         )
 
     # ------------------------------------------------------------------

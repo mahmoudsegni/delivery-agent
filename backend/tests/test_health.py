@@ -6,6 +6,7 @@ lookup, then the beat heartbeat lookup), so the 200/503 contract is what
 gets asserted.
 """
 
+import asyncio
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -16,6 +17,7 @@ from app.database import get_db
 from app.main import app
 from app.models.app_setting import AppSetting
 from app.models.sync_state import SyncState
+from app.services.dashboard_service import DashboardService
 from app.tasks.celery_app import celery_app
 from app.tasks.heartbeat_tasks import BEAT_HEARTBEAT_KEY
 
@@ -157,3 +159,20 @@ def test_every_beat_job_lives_in_a_module_the_worker_imports():
     ]
     assert unimported == []
     assert "beat-heartbeat" in celery_app.conf.beat_schedule
+
+
+def test_integrations_carries_the_scheduler_block():
+    """The Command Center reads the same block through /dashboard/integrations
+    (#124): the four canned results are the method's four queries in order —
+    SyncState row, last brief date, last snapshot date, heartbeat row."""
+    def health(beat):
+        db = FakeDB([FakeResult(sync_row()), FakeResult(None), FakeResult(None), FakeResult(beat)])
+        return asyncio.run(DashboardService(db).integration_health())
+
+    stale = health(beat_row(400)).scheduler  # a SchedulerHealth model, not a dict
+    assert stale is not None and stale.ok is False
+    assert stale.age_seconds >= 400
+    fresh = health(beat_row(20)).scheduler
+    assert fresh is not None and fresh.ok is True
+    assert fresh.last_beat_at.tzinfo is not None
+    assert health(None).scheduler is None

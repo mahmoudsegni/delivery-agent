@@ -6,7 +6,7 @@ import {
   useCodingStats, useDecisions, useIntegrationHealth, useLatestBrief, useLlmUsage, usePortfolio, useSyncTasks,
 } from '../../hooks/useApi';
 import { budgetLevel, formatTokens, topFeatures } from '../../lib/llmUsage';
-import { syncStale } from '../../lib/syncHealth';
+import { schedulerStale, syncStale } from '../../lib/syncHealth';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
@@ -84,6 +84,29 @@ function SyncStaleBanner() {
   );
 }
 
+/** Sibling of the sync banner for the other silent failure: beat died, so
+ *  briefs, standup rounds, nudges and watchdogs have stopped (#116 reports it
+ *  to /health and to compose; this is where the team looks). Dismissible like
+ *  its sibling — a dead beat somebody is already fixing should not shout. */
+function SchedulerStalledBanner() {
+  const [dismissed, setDismissed] = useState(false);
+  const { data } = useIntegrationHealth();
+  if (dismissed || !schedulerStale(data?.scheduler)) return null;
+  const mins = Math.round((data?.scheduler?.age_seconds ?? 0) / 60);
+  const age = mins >= 90 ? `${Math.round(mins / 60)}h` : `${mins}m`;
+  return (
+    <div className="command-stale-banner" role="alert">
+      <span style={{ flex: 1 }}>
+        ⚠️ Scheduler stalled — briefs, standups and watchdogs are paused ({age} since the last
+        beat). Restart celery beat.
+      </span>
+      <button aria-label="Dismiss scheduler warning" onClick={() => setDismissed(true)}>
+        <X size={14} strokeWidth={2.5} />
+      </button>
+    </div>
+  );
+}
+
 interface CommandCenterProps {
   onOpenStream: (id: string) => void;
   onOpenBriefs: () => void;
@@ -107,6 +130,7 @@ export function CommandCenter({ onOpenStream, onOpenBriefs, onOpenAsk }: Command
   return (
     <>
       <SyncStaleBanner />
+      <SchedulerStalledBanner />
       <header className="header">
         <h1 className="header-title">Command Center</h1>
         <div className="header-actions">

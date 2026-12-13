@@ -673,6 +673,8 @@ export interface IntegrationHealth {
   last_brief_date: string | null;
   last_snapshot_date: string | null;
   snapshot_lag_days: number | null;
+  /** Beat liveness — the block /health reports. null until beat has ever ticked. */
+  scheduler?: { last_beat_at: string; age_seconds: number; ok: boolean } | null;
 }
 
 /** Mirrors AgentAnalysisService.grooming_data(): counts only, items are the Telegram drill-down. */

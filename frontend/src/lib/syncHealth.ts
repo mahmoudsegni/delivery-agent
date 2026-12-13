@@ -8,3 +8,9 @@ export function syncStale(lastSyncAt: string | null | undefined, lastStatus: str
   if (!lastSyncAt) return false; // demo mode / never synced: no signal, no noise
   return now.getTime() - new Date(lastSyncAt).getTime() > STALE_SYNC_HOURS * 3600_000;
 }
+
+/** True when celery beat is dead. null means no heartbeat was ever written (a
+ *  dev server without beat): no signal, no noise — the rule /health uses too. */
+export function schedulerStale(scheduler: { ok: boolean } | null | undefined): boolean {
+  return scheduler?.ok === false;
+}

@@ -36,6 +36,7 @@ __all__ = [
     "ReleaseReadiness",
     "RoadmapItem",
     "RoadmapResponse",
+    "SchedulerHealth",
     "SprintDashboard",
     "StaleTask",
     "StatusCount",
@@ -167,6 +168,14 @@ class DeliverySummary(BaseModel):
     approximate: bool = True
 
 
+class SchedulerHealth(BaseModel):
+    """Beat liveness — the same block /health reports."""
+
+    last_beat_at: datetime
+    age_seconds: int
+    ok: bool
+
+
 class IntegrationHealth(BaseModel):
     """Can these numbers be trusted right now?"""
 
@@ -179,6 +188,7 @@ class IntegrationHealth(BaseModel):
     last_brief_date: date | None = None
     last_snapshot_date: date | None = None
     snapshot_lag_days: int | None = None
+    scheduler: SchedulerHealth | None = None
 
 
 class CostByStream(BaseModel):
