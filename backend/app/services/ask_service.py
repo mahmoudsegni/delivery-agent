@@ -77,6 +77,7 @@ class AskService:
             "pending_proposals": await BriefService(self.db).pending_decisions(),
             "decided_last_day": await BriefService(self.db).decided_last_day(),
             "scope_creep": await BriefService(self.db).scope_creep(),
+            "time_off": await BriefService(self.db).who_is_out(),
             "generated_at": datetime.now(timezone.utc).isoformat(),
         }
 

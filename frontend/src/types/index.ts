@@ -525,6 +525,8 @@ export interface BriefContent {
   risks?: string[];
   needs_decision?: string[];
   decided?: string[];
+  /** Who is out today — "Name — note until YYYY-MM-DD" (from dated time off). */
+  out?: string[];
   numbers?: Record<string, string | number>;
   narrative?: string;
 }

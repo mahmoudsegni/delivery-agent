@@ -1,5 +1,6 @@
 """Pure tests for the brief snapshot's scope-creep block (issue #93),
-decided-last-day block (issue #100) and pending-decisions block (issue #104).
+decided-last-day block (issue #100), pending-decisions block (issue #104) and
+the time-off block (issue #137).
 
 No network, no DB: ``DashboardService.investment_profile`` is stubbed, and so
 are the rest of ``assemble_snapshot``'s collaborators.
@@ -7,7 +8,9 @@ are the rest of ``assemble_snapshot``'s collaborators.
 
 from datetime import date, datetime, timedelta, timezone
 
+import app.services.brief_service as brief_service_module
 from app.agents.tools import DatabaseTools
+from app.models.member_absence import MemberAbsence
 from app.models.proposal import Proposal
 from app.schemas.dashboard import InvestmentProfileResponse
 from app.services.ask_service import AskService
@@ -16,6 +19,7 @@ from app.services.confidence_service import ConfidenceService
 from app.services.dashboard_service import DashboardService
 from app.services.stream_service import StreamService
 from app.services.workforce_stats_service import WorkforceStatsService
+from test_brief_markdown import make_brief
 from test_release_notes import FakeDB, FakeResult
 
 
@@ -62,8 +66,14 @@ async def test_assemble_snapshot_carries_scope_creep(monkeypatch):
     async def investment_profile(self, sprint_id=None):
         return _profile(unplanned_share=21.5)
 
+    time_off = {"out_today": [{"member": "Sarah Chen"}], "out_soon": []}  # issue #137
+
+    async def who_is_out(self):
+        return time_off
+
     monkeypatch.setattr(StreamService, "list_streams", no_streams)
     monkeypatch.setattr(DashboardService, "investment_profile", investment_profile)
+    monkeypatch.setattr(BriefService, "who_is_out", who_is_out)
     for owner, name in [
         (ConfidenceService, "get_portfolio_confidence"),
         (ConfidenceService, "get_portfolio_trend"),
@@ -78,6 +88,7 @@ async def test_assemble_snapshot_carries_scope_creep(monkeypatch):
 
     snapshot = await BriefService(FakeDB([])).assemble_snapshot()
     assert snapshot["scope_creep"] == {"sprint": None, "unplanned_items": 0, "unplanned_share": 21.5}
+    assert snapshot["time_off"] == time_off
 
 
 async def test_ask_snapshot_carries_decided_last_day_and_scope_creep(monkeypatch):
@@ -109,12 +120,68 @@ async def test_ask_snapshot_carries_decided_last_day_and_scope_creep(monkeypatch
         (WorkforceStatsService, "get_stats"),
         (AskService, "_latest_standup_summary"),
         (BriefService, "pending_decisions"),
+        (BriefService, "who_is_out"),
     ]:
         monkeypatch.setattr(owner, name, nothing)
 
     snapshot = await AskService(FakeDB([])).assemble_snapshot()
     assert snapshot["decided_last_day"] == decided
     assert snapshot["scope_creep"] == creep
+
+
+# ---------------------------------------------------------------- issue #137
+
+_SUNDAY = date(2026, 12, 13)
+
+
+def _absence(starts_on: date, ends_on: date, note="vacation") -> MemberAbsence:
+    return MemberAbsence(member_id="m1", starts_on=starts_on, ends_on=ends_on, note=note)
+
+
+async def test_who_is_out_splits_at_the_teams_day(monkeypatch):
+    monkeypatch.setattr(brief_service_module, "team_today", lambda: _SUNDAY)
+    rows = [
+        (_absence(date(2026, 12, 15), date(2026, 12, 18), note="sick"), "Aisha Khan"),  # starts later
+        (_absence(date(2026, 12, 11), date(2026, 12, 15)), "Sarah Chen"),  # Fri → next Tue
+        (_absence(_SUNDAY, _SUNDAY), "Marcus Webb"),  # today only
+    ]
+    db = FakeDB([FakeResult(rows)])
+    out = await BriefService(db).who_is_out()
+    assert [r["member"] for r in out["out_today"]] == ["Sarah Chen", "Marcus Webb"]  # starts_on order
+    assert out["out_today"][0] == {
+        "member": "Sarah Chen",
+        "starts_on": date(2026, 12, 11),
+        "ends_on": date(2026, 12, 15),
+        "note": "vacation",
+    }
+    assert [r["member"] for r in out["out_soon"]] == ["Aisha Khan"]
+    assert db._results == []  # exactly one query for both lists
+
+
+async def test_who_is_out_with_nothing_recorded():
+    assert await BriefService(FakeDB([FakeResult([])])).who_is_out() == {"out_today": [], "out_soon": []}
+
+
+def test_prompt_asks_for_the_out_section():
+    prompt = BriefService._build_prompt(date(2026, 12, 6), {})
+    assert '"out": [' in prompt
+    assert "time_off.out_today" in prompt and "time_off.out_soon" in prompt
+
+
+def test_every_renderer_leads_with_out_today():
+    line = "Sarah Chen — vacation until 2026-12-15"
+    brief = make_brief()
+    brief.content["out"] = [line]
+    tg = BriefService.to_telegram_text(brief)
+    assert f"Out today:\n• {line}" in tg and tg.index("Out today:") < tg.index("Shipped:")
+    wx = BriefService.to_webex_markdown(brief)
+    assert f"**Out today**\n- {line}" in wx and wx.index("**Out today**") < wx.index("**Shipped**")
+    md = BriefService.to_markdown(brief)
+    assert f"## Out today\n- {line}" in md and md.index("## Out today") < md.index("## Shipped")
+    # Briefs written before the key existed: no section in any renderer.
+    for out in (BriefService.to_telegram_text(make_brief()), BriefService.to_webex_markdown(make_brief()),
+                BriefService.to_markdown(make_brief())):
+        assert "Out today" not in out
 
 
 def _decided_proposal(**kw) -> Proposal:

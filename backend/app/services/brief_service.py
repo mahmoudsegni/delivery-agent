@@ -21,8 +21,10 @@ from app.agents.tools import DatabaseTools
 from app.api.v1.exec import _DECIDED, _summary
 from app.config import team_today
 from app.models.brief import Brief
+from app.models.member_absence import MemberAbsence
 from app.models.proposal import Proposal
 from app.models.standup import StandupRound
+from app.models.team import TeamMember
 from app.services.confidence_service import ConfidenceService
 from app.services.dashboard_service import DashboardService
 from app.services.groq_client import groq_json
@@ -47,6 +49,9 @@ _BRIEF_SYSTEM_PROMPT = (
 # draws on the Command Center). A constant, not a setting.
 _PENDING_FLAG_AFTER_HOURS = 24
 _OLDEST_SHOWN = 5
+# Time off that touches this many days from today reaches the brief: what covers
+# today is a section, what starts later is narrative context.
+_OUT_WINDOW_DAYS = 7
 
 
 def pending_summary(proposals, now: datetime | None = None) -> dict[str, Any]:
@@ -127,6 +132,33 @@ class BriefService:
             "unplanned_share": inv.unplanned_share,
         }
 
+    async def who_is_out(self) -> dict[str, list[dict[str, Any]]]:
+        """Dated time off touching the next week, split at the team's day.
+
+        ``out_today`` covers today — the same day ``members_to_prompt`` and the
+        capacity math read; ``out_soon`` starts after it.
+        """
+        today = team_today()
+        rows = (
+            await self.db.execute(
+                select(MemberAbsence, TeamMember.name)
+                .join(TeamMember, TeamMember.id == MemberAbsence.member_id)
+                .where(
+                    MemberAbsence.ends_on >= today,
+                    MemberAbsence.starts_on <= today + timedelta(days=_OUT_WINDOW_DAYS),
+                )
+                .order_by(MemberAbsence.starts_on, TeamMember.name)
+            )
+        ).all()
+        out: list[dict[str, Any]] = [
+            {"member": n, "starts_on": a.starts_on, "ends_on": a.ends_on, "note": a.note}
+            for a, n in rows
+        ]
+        return {
+            "out_today": [r for r in out if r["starts_on"] <= today],
+            "out_soon": [r for r in out if r["starts_on"] > today],
+        }
+
     async def assemble_snapshot(self) -> dict[str, Any]:
         """Live delivery data the brief is written from (and nothing else)."""
         tools = DatabaseTools(self.db)
@@ -150,6 +182,7 @@ class BriefService:
             "pending_proposals": await self.pending_decisions(),
             "decided_last_day": await self.decided_last_day(),
             "scope_creep": await self.scope_creep(),
+            "time_off": await self.who_is_out(),
         }
 
     # ------------------------------------------------------------------
@@ -171,12 +204,15 @@ class BriefService:
             "pending_proposals.oldest entry aged over 24h as "
             "“⚠️ <type> waiting <age_hours>h: <summary>”\"],\\n"
             '  "decided": ["<decision> by <who>: <what>"],\n'
+            '  "out": ["who is out today — restate each time_off.out_today entry as '
+            '  "<name> — <note or \'out\'> until <ends_on>"],\n'
             '  "numbers": {"short label": "value"},\n'
             '  "narrative": "3-5 sentence plain-text executive narrative"\n'
             "}\n"
             "For `decided`, restate each `decided_last_day` entry as "
             "`<decision> by <by>: <summary>` (\"the system\" when `by` is null); "
-            "use [] when it is empty. "
+            "use [] when it is empty. `time_off.out_soon` (leave starting later "
+            "this week) is context for the narrative only. "
             "Use [] for empty lists and {} for empty numbers. Base every "
             "statement strictly on the data above. If the data is sparse or "
             "shows little activity, say so plainly — do not invent activity."
@@ -225,6 +261,7 @@ class BriefService:
             "risks": data.get("risks", []),
             "needs_decision": data.get("needs_decision", []),
             "decided": data.get("decided", []),
+            "out": data.get("out", []),
             "numbers": data.get("numbers", {}),
             "narrative": data.get("narrative", ""),
         }
@@ -236,20 +273,25 @@ class BriefService:
     # Telegram formatting (plain text — TelegramClient sends no parse_mode)
     # ------------------------------------------------------------------
     @staticmethod
-    def to_telegram_text(brief: Brief) -> str:
-        content = brief.content or {}
-        lines: list[str] = [f"☀️ Morning brief — {brief.brief_date}"]
-        if brief.headline:
-            lines.append(brief.headline)
-
-        sections = [
+    def _sections(content: dict[str, Any]) -> list[tuple[str, list[str]]]:
+        """Ordered (title, items) pairs every renderer prints; empty ones skip."""
+        return [
+            ("Out today", content.get("out") or []),
             ("Shipped", content.get("shipped") or []),
             ("AI workforce", content.get("ai_delivered") or []),
             ("Risks", content.get("risks") or []),
             ("Needs your decision", content.get("needs_decision") or []),
             ("Decided", content.get("decided") or []),
         ]
-        for title, items in sections:
+
+    @staticmethod
+    def to_telegram_text(brief: Brief) -> str:
+        content = brief.content or {}
+        lines: list[str] = [f"☀️ Morning brief — {brief.brief_date}"]
+        if brief.headline:
+            lines.append(brief.headline)
+
+        for title, items in BriefService._sections(content):
             if not items:
                 continue
             lines.append("")
@@ -280,14 +322,7 @@ class BriefService:
         if brief.headline:
             lines.append(brief.headline)
 
-        sections = [
-            ("Shipped", content.get("shipped") or []),
-            ("AI workforce", content.get("ai_delivered") or []),
-            ("Risks", content.get("risks") or []),
-            ("Needs your decision", content.get("needs_decision") or []),
-            ("Decided", content.get("decided") or []),
-        ]
-        for title, items in sections:
+        for title, items in BriefService._sections(content):
             if not items:
                 continue
             lines.append("")
@@ -323,14 +358,7 @@ class BriefService:
         if brief.headline:
             lines.append(f"**{brief.headline}**")
 
-        sections = [
-            ("Shipped", content.get("shipped") or []),
-            ("AI workforce", content.get("ai_delivered") or []),
-            ("Risks", content.get("risks") or []),
-            ("Needs your decision", content.get("needs_decision") or []),
-            ("Decided", content.get("decided") or []),
-        ]
-        for title, items in sections:
+        for title, items in BriefService._sections(content):
             if not items:
                 continue
             lines.append(f"\n## {title}")

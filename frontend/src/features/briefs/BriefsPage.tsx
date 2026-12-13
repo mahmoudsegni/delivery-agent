@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  AlertTriangle, Bot, CheckCircle2, ClipboardCheck, Clock, FileText, Newspaper, Rocket, Sparkles,
+  AlertTriangle, Bot, CheckCircle2, ClipboardCheck, Clock, FileText, Newspaper, Palmtree, Rocket, Sparkles,
 } from 'lucide-react';
 import { useBriefs, useGenerateBrief } from '../../hooks/useApi';
 import { apiFetch } from '../../lib/api';
@@ -73,6 +73,7 @@ function BriefReader({ brief }: { brief: Brief }) {
         </div>
       )}
 
+      <ListSection Icon={Palmtree} title="Out today" items={list(content.out)} />
       <ListSection Icon={Rocket} title="Shipped" items={list(content.shipped)} />
       <ListSection Icon={Bot} title="AI delivered" items={list(content.ai_delivered)} />
       <ListSection Icon={AlertTriangle} title="Risks" items={list(content.risks)} listClass="risk-list" />
