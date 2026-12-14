@@ -684,8 +684,9 @@ export interface IntegrationHealth {
 
 /** Mirrors AgentAnalysisService.grooming_data(): counts only, items are the Telegram drill-down. */
 export interface GroomingSummary {
-  summary: { stale: number; unestimated: number; unassigned: number };
-  items: { category: string; ref: string; title: string; days: number | null }[];
+  summary: { stale: number; unestimated: number; unassigned: number; duplicates: number };
+  /** A `duplicate` item names the item it duplicates; absent for the other categories. */
+  items: { category: string; ref: string; title: string; days: number | null; of?: string }[];
 }
 
 export interface LlmUsage {

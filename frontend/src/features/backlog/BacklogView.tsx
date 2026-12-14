@@ -30,6 +30,7 @@ function HygieneChips() {
     ['stale', '🧹', s.stale],
     ['unestimated', '📐', s.unestimated],
     ['unassigned', '👤', s.unassigned],
+    ['duplicate', '🔁', s.duplicates],
   ] as const;
   if (entries.every(([, , n]) => n === 0)) {
     return <span className="filter-chip hygiene-chip">Backlog is clean ✨</span>;
@@ -57,7 +58,11 @@ function HygieneChips() {
               <div key={i.ref} className="hygiene-item">
                 <span className="hygiene-ref">{i.ref}</span>
                 <span className="hygiene-title">{i.title}</span>
-                {i.days !== null && <span className="hygiene-days">{i.days}d untouched</span>}
+                {i.of ? (
+                  <span className="hygiene-days">dup of {i.of}</span>
+                ) : (
+                  i.days !== null && <span className="hygiene-days">{i.days}d untouched</span>
+                )}
               </div>
             ))
           )}

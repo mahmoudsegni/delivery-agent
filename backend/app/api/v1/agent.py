@@ -179,7 +179,7 @@ async def run_analysis(
 
 @router.get("/grooming")
 async def get_grooming(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    """Deterministic backlog hygiene: stale / unestimated / unassigned."""
+    """Deterministic backlog hygiene: stale / unestimated / unassigned / duplicate titles."""
     return await AgentAnalysisService(db).grooming_data()
 
 

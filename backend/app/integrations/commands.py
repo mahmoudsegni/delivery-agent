@@ -40,7 +40,7 @@ _HELP_TEXT = (
     "/blockers — what's stuck right now (no LLM needed)\n"
     "/team — capacity vs assigned load this sprint (no LLM needed)\n"
     "/flow — cycle time, throughput, aging WIP (no LLM needed)\n"
-    "/groom — backlog hygiene: stale, unestimated, unassigned (no LLM needed)\n"
+    "/groom — backlog hygiene: stale, unestimated, unassigned, duplicate titles (no LLM needed)\n"
     "/usage — LLM spend, last 7 days\n"
     "/decisions — what's waiting on you: pending approvals, escalations first\n"
     "/approve <id> [reason] — approve a pending proposal (ids come from /decisions)\n"
@@ -323,7 +323,8 @@ async def run_command(
         data = await AgentAnalysisService(session).grooming_data()
         s = data["summary"]
         lines = [
-            f"[{i['category']}] {i['ref']} {i['title']} · {i['days']}d"
+            f"[{i['category']}] {i['ref']} {i['title']} · "
+            + (f"dup of {i['of']}" if i.get("of") else f"{i['days']}d")
             for i in data["items"][:10]
         ]
         if not lines:
@@ -331,6 +332,7 @@ async def run_command(
         header = (
             f"🧹 Backlog hygiene — {s['stale']} stale · "
             f"{s['unestimated']} unestimated · {s['unassigned']} unassigned"
+            + (f" · {s['duplicates']} duplicate" if s["duplicates"] else "")
         )
         return ("\n".join([header] + lines))[:4000]
     if command == "/team":

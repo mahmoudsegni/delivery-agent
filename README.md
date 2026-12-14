@@ -207,7 +207,8 @@ claude mcp add --transport http delivery-agent http://localhost:8002/mcp
 Ten tools, all thin reads over the same services the REST API uses:
 `delivery_snapshot` (stream health, confidence trend, active sprint, latest
 standup, pending proposals — one call), `backlog`, `sprints`, `forecast`
-(Monte Carlo completion odds), `grooming` (backlog-hygiene counts),
+(Monte Carlo completion odds), `grooming` (backlog hygiene: stale, unestimated,
+unassigned, duplicate titles),
 `flow` (cycle time, throughput, stage waits), `review_aging` (how long
 decisions sit, agent vs human), `decisions` (what is waiting on a human
 right now, escalations first — so the agent can nudge you), `blockers`

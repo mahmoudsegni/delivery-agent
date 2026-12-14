@@ -794,7 +794,7 @@ async def test_plain_text_still_records_answer(monkeypatch):
 
 def _groom_data(**over):
     base = {
-        "summary": {"stale": 2, "unestimated": 1, "unassigned": 3},
+        "summary": {"stale": 2, "unestimated": 1, "unassigned": 3, "duplicates": 0},
         "items": [
             {"category": "stale", "ref": "DEV-201", "title": "Fix search ranking", "days": 21},
             {"category": "stale", "ref": "DEV-202", "title": "Migrate icons", "days": 18},
@@ -833,9 +833,22 @@ async def test_groom_renders_counts_and_items(monkeypatch):
 
 
 async def test_groom_clean_backlog(monkeypatch):
-    data = _groom_data(summary={"stale": 0, "unestimated": 0, "unassigned": 0}, items=[])
+    data = _groom_data(summary={"stale": 0, "unestimated": 0, "unassigned": 0, "duplicates": 0}, items=[])
     client, _ = await _run_groom(monkeypatch, data=data)
     assert "clean" in client.sent[0][1]
+
+
+async def test_groom_names_each_duplicate_and_what_it_copies(monkeypatch):
+    data = _groom_data(
+        summary={"stale": 0, "unestimated": 0, "unassigned": 0, "duplicates": 1},
+        items=[{"category": "duplicate", "ref": "DEV-207", "title": "Purge old exports", "days": 3,
+                "of": "DEV-205"}],
+    )
+    client, _ = await _run_groom(monkeypatch, data=data)
+    reply = client.sent[0][1]
+    assert "1 duplicate" in reply
+    assert "[duplicate] DEV-207 Purge old exports · dup of DEV-205" in reply
+    assert "3d" not in reply
 
 
 async def test_groom_unlinked_chat(monkeypatch):
@@ -894,7 +907,7 @@ async def test_grooming_data_is_backlog_wide_without_active_sprint():
         [FakeResult(scalar=None), FakeResult(), FakeResult(rows=rows)]
     )
     data = await AgentAnalysisService(session).grooming_data()
-    assert data["summary"] == {"stale": 0, "unestimated": 1, "unassigned": 1}
+    assert data["summary"] == {"stale": 0, "unestimated": 1, "unassigned": 1, "duplicates": 0}
     assert any(
         i["category"] == "unestimated" and i["ref"] == "#4131" for i in data["items"]
     )

@@ -99,7 +99,7 @@ async def sprints() -> str:
 
 @server.tool()
 async def grooming() -> str:
-    """Backlog hygiene: stale / unestimated / unassigned items, with counts."""
+    """Backlog hygiene: stale / unestimated / unassigned items and duplicate titles (each copy names the item it duplicates), with counts."""
     async with async_session_maker() as db:
         return json.dumps(await AgentAnalysisService(db).grooming_data(), default=str)
 

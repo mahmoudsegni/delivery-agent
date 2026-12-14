@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
@@ -78,6 +80,38 @@ def _aware(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+# A title under this many words is not compared: trackers are full of legitimately
+# repeated short child-task names ("Dev task", "Code review").
+_DUPE_MIN_WORDS = 3
+
+
+def duplicate_titles(tasks: Sequence[Task]) -> list[tuple[Task, Task]]:
+    """``(copy, original)`` for open items sharing a normalized title with an older item.
+
+    The title is casefolded and stripped of punctuation, so ``"Login page crashes!"``
+    equals ``"login  Page Crashes"``. The original is the one the tracker created
+    first (``external_created_at``, else our ``created_at``); every later twin is
+    a copy. ponytail: exact normalized twins only — token-overlap similarity when
+    real backlogs show near-copies slipping through; O(n) over the open items.
+    """
+    def born(t: Task) -> datetime:
+        return (
+            _aware(t.external_created_at) or _aware(t.created_at) or datetime.max.replace(tzinfo=timezone.utc)
+        )
+
+    originals: dict[str, Task] = {}
+    found: list[tuple[Task, Task]] = []
+    for t in sorted(tasks, key=born):
+        key = " ".join(re.findall(r"\w+", t.title.casefold()))
+        if len(key.split()) < _DUPE_MIN_WORDS:
+            continue
+        if key in originals:
+            found.append((t, originals[key]))
+        else:
+            originals[key] = t
+    return found
 
 
 class AgentAnalysisService:
@@ -316,7 +350,7 @@ class AgentAnalysisService:
     # Backlog grooming (no LLM)
     # ------------------------------------------------------------------
     async def grooming_data(self) -> dict[str, Any]:
-        """Pure backlog-hygiene facts: stale / unestimated / unassigned. No LLM, no persistence."""
+        """Pure backlog-hygiene facts: stale / unestimated / unassigned / duplicates. No LLM."""
         as_of = await self._data_as_of()
         cutoff = as_of - timedelta(days=max(1, int(settings.groom_stale_days)))
         non_done = Task.status != "done"
@@ -333,6 +367,7 @@ class AgentAnalysisService:
         ).scalars().all()
         unestimated = [t for t in all_open if t.story_points is None]
         unassigned = [t for t in all_open if t.assignee_id is None]
+        duplicates = duplicate_titles(all_open)
 
         def _item(category: str, t: Task) -> dict[str, Any]:
             since = _aware(t.state_changed_at or t.updated_at or t.created_at)
@@ -348,9 +383,13 @@ class AgentAnalysisService:
                 "stale": len(stale),
                 "unestimated": len(unestimated),
                 "unassigned": len(unassigned),
+                "duplicates": len(duplicates),
             },
             "items": (
                 [_item("stale", t) for t in stale[:10]]
+                # Right after the stale items: /groom shows the first ten rows, and
+                # on a real backlog the unestimated/unassigned lists run long.
+                + [{**_item("duplicate", t), "of": item_ref(o)} for t, o in duplicates[:20]]
                 + [_item("unestimated", t) for t in unestimated]
                 + [_item("unassigned", t) for t in unassigned]
             ),
