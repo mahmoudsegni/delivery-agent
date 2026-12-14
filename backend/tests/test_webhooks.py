@@ -1,9 +1,11 @@
-"""Pure tests for the provider webhooks (issues #84, #86): no network, no DB, no broker.
+"""Pure tests for the provider webhooks (issues #84, #86) and the Azure DevOps
+shared-secret route (#136): no network, no DB, no broker.
 
 TestClient drives the real middleware stack; the celery task's .delay is
 swapped for a recorder so "scheduled" means "called", never "ran".
 """
 
+import base64
 import hashlib
 import hmac
 
@@ -184,6 +186,73 @@ def test_jira_webhook_bypasses_the_passcode_gate(client, dispatched, jira_on):
     settings.passcode = "sesame"
     try:
         assert _post_jira(client, value="sha256=" + ATLASSIAN_SIGNATURE).status_code == 200
+    finally:
+        settings.passcode = ""
+    assert dispatched == [1]
+
+
+# --- Azure DevOps service hook (issue #136): ADO signs nothing, so the
+# subscription carries a static shared secret in a header or as basic-auth password.
+
+ADO_BODY = b'{"eventType":"workitem.updated","resource":{"id":4140,"rev":3}}'
+
+
+def _basic(user: str, password: str) -> str:
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+def _post_ado(client, headers):
+    return client.post("/api/v1/webhooks/azure-devops", content=ADO_BODY, headers=headers)
+
+
+@pytest.fixture()
+def ado_on():
+    before = (settings.integration_provider, settings.tfs_webhook_secret)
+    settings.integration_provider, settings.tfs_webhook_secret = "tfs", SECRET
+    yield
+    settings.integration_provider, settings.tfs_webhook_secret = before
+
+
+def test_ado_secret_header_schedules_sync(client, dispatched, ado_on):
+    r = _post_ado(client, {"X-DevOps-Secret": SECRET})
+    assert r.status_code == 200 and r.json() == {"status": "sync_scheduled"}
+    assert dispatched == [1]
+
+
+def test_ado_basic_auth_password_schedules_sync(client, dispatched, ado_on):
+    assert _post_ado(client, {"Authorization": _basic("delivery-agent", SECRET)}).status_code == 200
+    assert dispatched == [1]
+
+
+def test_ado_rejects_every_other_shape(client, dispatched, ado_on):
+    assert _post_ado(client, {"X-DevOps-Secret": "other"}).status_code == 401
+    assert _post_ado(client, {}).status_code == 401  # no headers
+    assert _post_ado(client, {"Authorization": _basic("u", "nope")}).status_code == 401
+    assert _post_ado(client, {"Authorization": _basic(SECRET, "pw")}).status_code == 401  # secret as username
+    assert _post_ado(client, {"Authorization": "Basic !!!not-base64!!!"}).status_code == 401
+    assert _post_ado(client, {"Authorization": "Bearer " + SECRET}).status_code == 401
+    no_colon = "Basic " + base64.b64encode(b"no-colon").decode()
+    assert _post_ado(client, {"Authorization": no_colon}).status_code == 401
+    # latin-1 bytes on the wire, as a hostile client would send: 401, not a crash
+    assert _post_ado(client, {"X-DevOps-Secret": "é".encode("latin-1")}).status_code == 401
+    assert dispatched == []
+
+
+def test_ado_without_provider_or_secret_is_503(client, dispatched, ado_on):
+    good = {"X-DevOps-Secret": SECRET}
+    settings.tfs_webhook_secret = ""  # provider on, secret missing
+    assert _post_ado(client, good).status_code == 503
+    settings.tfs_webhook_secret = SECRET
+    for provider in ("dump", "github"):
+        settings.integration_provider = provider
+        assert _post_ado(client, good).status_code == 503
+    assert dispatched == []
+
+
+def test_ado_webhook_bypasses_the_passcode_gate(client, dispatched, ado_on):
+    settings.passcode = "sesame"
+    try:
+        assert _post_ado(client, {"X-DevOps-Secret": SECRET}).status_code == 200
     finally:
         settings.passcode = ""
     assert dispatched == [1]

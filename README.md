@@ -183,6 +183,15 @@ Optional instant sync on webhook: GitHub (`X-Hub-Signature-256`), Jira
 with that provider's `*_WEBHOOK_SECRET`, and answered by scheduling the same
 backlog sync the periodic pull runs. No payload is parsed.
 
+Azure DevOps signs nothing, so its service hook carries a shared secret
+instead: `TFS_WEBHOOK_SECRET` goes in the subscription's `X-DevOps-Secret`
+header (Web Hooks → HTTP headers) or in its basic-auth password, and the
+event POSTs to `/api/v1/webhooks/azure-devops`. Subscribe to *Work item
+created* and *Work item updated* with an Area Path filter matching
+`TFS_AREA_PATH` and *Resource details to send: None* — a bulk edit fires one
+event per item and each schedules a sync. ADO needs an HTTPS URL it can reach,
+and its docs say web hooks cannot target loopback or special-range addresses.
+
 Chat transports: Telegram = standups + commands; Slack = morning brief + approved
 standup digest + watchdog DMs + standup questions answered right in the DM + inbound
 read commands (`/help … /usage`, `/status … /decisions`: one slash command per read,

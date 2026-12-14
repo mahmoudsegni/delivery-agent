@@ -35,6 +35,7 @@ x-backend-env: &backend-env
   TFS_SYNC_TYPES: ${TFS_SYNC_TYPES:-}
   TFS_SYNC_INTERVAL: ${TFS_SYNC_INTERVAL:-300}
   TFS_DUMP_DIR: ${TFS_DUMP_DIR:-/dump}
+  TFS_WEBHOOK_SECRET: ${TFS_WEBHOOK_SECRET:-}
   # Tracker providers: GitHub Issues / Jira / Linear (README Integrations table)
   GITHUB_REPO: ${GITHUB_REPO:-}
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}

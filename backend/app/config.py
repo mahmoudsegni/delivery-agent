@@ -111,6 +111,11 @@ class Settings(BaseSettings):
     # Where DumpTaskProvider reads a scripts/tfs-dump.py capture from
     # (INTEGRATION_PROVIDER=dump). Mounted read-only in docker-compose.
     tfs_dump_dir: str = "/dump"
+    # Optional: lets an Azure DevOps service hook (POST /api/v1/webhooks/azure-devops)
+    # trigger an instant backlog sync instead of waiting for the periodic pull.
+    # ADO signs nothing — put this value in the subscription's X-DevOps-Secret
+    # header, or in its basic-auth password.
+    tfs_webhook_secret: str = ""
 
     # GitHub Issues (INTEGRATION_PROVIDER=github)
     # repo as "owner/name"; token needs repo scope for write-back (PUSH_ENABLED)

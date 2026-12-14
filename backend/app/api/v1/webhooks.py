@@ -1,5 +1,7 @@
 """Inbound webhooks: external systems poke us instead of waiting for a poll."""
 
+import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -7,6 +9,7 @@ import logging
 import re
 import time
 import urllib.parse
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -100,6 +103,47 @@ async def linear_webhook(request: Request) -> dict[str, str]:
     if settings.integration_provider != "linear" or not settings.linear_webhook_secret:
         raise HTTPException(503, "Linear provider or webhook secret not configured")
     await _verify(request, settings.linear_webhook_secret, "Linear-Signature", "")
+    sync_tfs_tasks.delay()
+    return {"status": "sync_scheduled"}
+
+
+def _shared_secret_ok(headers: Mapping[str, str], secret: str, header: str) -> bool:
+    """``header: <secret>``, or HTTP Basic whose password is the secret (username ignored).
+
+    For the vendors that sign nothing (Azure DevOps Service Hooks): a static shared
+    secret authenticates the *sender*, not the body — it rides the subscription's
+    custom header or its basic-auth password. Bytes for compare_digest: a non-ASCII
+    header would make it raise on str.
+    """
+    expected = secret.encode()
+    supplied = headers.get(header, "").encode()
+    if supplied and hmac.compare_digest(supplied, expected):
+        return True
+    scheme, _, encoded = headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "basic":
+        return False
+    try:
+        _, sep, password = base64.b64decode(encoded.strip(), validate=True).partition(b":")
+    except (binascii.Error, ValueError):
+        return False
+    return bool(sep) and hmac.compare_digest(password, expected)
+
+
+@router.post("/azure-devops")
+async def azure_devops_webhook(request: Request) -> dict[str, str]:
+    """An Azure DevOps service hook → schedule a backlog sync (the #84 shape).
+
+    ADO's Web Hooks consumer has no HMAC: the subscription carries
+    ``TFS_WEBHOOK_SECRET`` in a custom ``X-DevOps-Secret`` header or as its
+    basic-auth password. 200 — anything else shows as a failed delivery in the
+    subscription's History. Like the signed routes, the payload is never read.
+    """
+    if settings.integration_provider != "tfs" or not settings.tfs_webhook_secret:
+        raise HTTPException(503, "Azure DevOps provider or webhook secret not configured")
+    if not _shared_secret_ok(request.headers, settings.tfs_webhook_secret, "X-DevOps-Secret"):
+        raise HTTPException(401, "Bad shared secret")
+    # ponytail: like every provider route, one sync per event — a bulk edit fires
+    # one event per item; coalesce (a Redis "sync pending" flag) if that floods the worker.
     sync_tfs_tasks.delay()
     return {"status": "sync_scheduled"}
 
