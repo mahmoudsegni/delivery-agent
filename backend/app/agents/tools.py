@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.member_absence import MemberAbsence
 from app.models.sprint import Sprint
 from app.models.task import Task
 from app.models.team import TeamMember
@@ -43,11 +44,38 @@ class DatabaseTools:
         Get team capacity from database.
 
         Args:
-            sprint_id: Optional sprint ID for sprint-specific capacity.
+            sprint_id: Optional sprint id — the active sprint when omitted.
 
         Returns:
             Dictionary with team member availability and capacity hours.
+            ``available_hours`` is prorated by dated time off inside the
+            sprint window (8h per absent workday), the deduction the board's
+            ``team_load`` applies; a sprint ``capacity_breakdown`` wins for
+            the total when it carries one.
         """
+        # Imported here, not at the top: app/services/__init__ is eager and
+        # confidence_service imports this module — a cycle at import time.
+        from app.services.sprint_service import SprintService
+        from app.services.team_service import effective_capacity_hours, sprint_absences
+
+        # The sprint window decides whose time off counts — resolve it first.
+        sprint: Sprint | None = None
+        if sprint_id:
+            try:
+                sprint_result = await self.db.execute(
+                    select(Sprint).where(Sprint.id == sprint_id)
+                )
+                sprint = sprint_result.scalar_one_or_none()
+            except Exception as e:
+                logger.warning(f"Could not load sprint capacity: {e}")
+        else:
+            sprint = await SprintService(self.db).get_active_sprint()
+
+        absences_by_member: dict[str, list[MemberAbsence]] = {}
+        if sprint is not None:
+            for a in await sprint_absences(self.db, sprint.start_date, sprint.end_date):
+                absences_by_member.setdefault(a.member_id, []).append(a)
+
         # Get all available team members
         result = await self.db.execute(
             select(TeamMember).where(TeamMember.is_available.is_(True))
@@ -58,7 +86,9 @@ class DatabaseTools:
         total_capacity = 0
 
         for member in members:
-            capacity = member.capacity_hours_per_sprint
+            capacity = effective_capacity_hours(
+                member, sprint, absences_by_member.get(member.id, [])
+            )
             total_capacity += capacity
             team_data.append({
                 "id": str(member.id),
@@ -68,19 +98,11 @@ class DatabaseTools:
                 "available_hours": capacity,
             })
 
-        # If sprint_id provided, get sprint-specific capacity breakdown
+        # A sprint's own capacity breakdown wins for the total
         capacity_breakdown = None
-        if sprint_id:
-            try:
-                result = await self.db.execute(
-                    select(Sprint).where(Sprint.id == sprint_id)
-                )
-                sprint = result.scalar_one_or_none()
-                if sprint and sprint.capacity_breakdown:
-                    capacity_breakdown = sprint.capacity_breakdown
-                    total_capacity = sprint.capacity_hours
-            except Exception as e:
-                logger.warning(f"Could not load sprint capacity: {e}")
+        if sprint is not None and sprint.capacity_breakdown:
+            capacity_breakdown = sprint.capacity_breakdown
+            total_capacity = sprint.capacity_hours
 
         return {
             "sprint_id": sprint_id,
@@ -348,7 +370,7 @@ def create_tool_functions(db_tools: DatabaseTools) -> list:
     import asyncio
 
     def get_team_capacity(sprint_id: str | None = None) -> dict[str, Any]:
-        """Get team capacity for sprint planning."""
+        """Get team capacity for sprint planning, net of dated time off."""
         return asyncio.get_event_loop().run_until_complete(
             db_tools.get_team_capacity(sprint_id)
         )

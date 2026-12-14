@@ -6,9 +6,11 @@ one-query patterns already covered elsewhere.
 """
 
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
+from app.agents.tools import DatabaseTools
 from app.schemas.team import AbsenceCreate
 from app.services.team_service import (
     WORKDAY_HOURS,
@@ -19,17 +21,24 @@ from app.services.team_service import (
 
 
 class FakeAbsence:
-    def __init__(self, starts_on: date, ends_on: date) -> None:
+    def __init__(self, starts_on: date, ends_on: date, member_id=None) -> None:
         self.starts_on = starts_on
         self.ends_on = ends_on
+        self.member_id = member_id
 
 
 class FakeMember:
-    def __init__(self, capacity_hours_per_sprint: int = 60) -> None:
+    def __init__(
+        self, capacity_hours_per_sprint: int = 60, *, id=None, name=None, email=None, role=None
+    ) -> None:
         self.capacity_hours_per_sprint = capacity_hours_per_sprint
+        self.id, self.name, self.email, self.role = id, name, email, role
 
 
 class FakeSprint:
+    capacity_breakdown: dict | None = None
+    capacity_hours: int = 0
+
     def __init__(self, start_date: date, end_date: date) -> None:
         self.start_date = start_date
         self.end_date = end_date
@@ -120,3 +129,55 @@ def test_no_sprint_means_no_proration():
 def test_absence_create_rejects_reversed_dates():
     with pytest.raises(ValueError):
         AbsenceCreate(starts_on=date(2026, 11, 10), ends_on=date(2026, 11, 2))
+
+
+# --- the agent's capacity read (DatabaseTools.get_team_capacity) ---------------
+
+def _session(*results):
+    """AsyncSession stand-in: each ``execute`` pops the next canned row list."""
+    rows = iter(results)
+
+    async def execute(stmt):
+        canned = next(rows)
+        return SimpleNamespace(
+            scalar_one_or_none=lambda: canned[0] if canned else None,
+            scalars=lambda: SimpleNamespace(all=lambda: canned),
+        )
+
+    return SimpleNamespace(execute=execute)
+
+
+async def test_agent_team_capacity_prorates_like_the_board():
+    # The brief's / deep agent's capacity read applies the same deduction as
+    # team_load (#137's named cut): Alice is out Mon–Fri of week one → 60 - 5*8.
+    alice, bob = FakeMember(id="alice"), FakeMember(id="bob")
+    away = FakeAbsence(date(2026, 11, 2), date(2026, 11, 6), member_id="alice")
+
+    async def run(sprint_id):
+        # sprint → absences → members, in the order get_team_capacity asks.
+        out = await DatabaseTools(_session([SPRINT], [away], [alice, bob])).get_team_capacity(
+            sprint_id
+        )
+        return [m["available_hours"] for m in out["team_members"]], out["total_capacity_hours"]
+
+    assert await run(None) == ([20, 60], 80)  # active sprint
+    assert await run("sprint-1") == ([20, 60], 80)  # explicit id
+
+
+async def test_agent_team_capacity_without_a_sprint_is_unprorated():
+    # No active sprint → no window → raw hours, exactly as before.
+    alice = FakeMember(id="alice")
+    out = await DatabaseTools(_session([], [alice])).get_team_capacity()
+    assert out["team_members"] == [
+        {"id": "alice", "name": None, "email": None, "role": None, "available_hours": 60}
+    ]
+    assert out["total_capacity_hours"] == 60
+
+
+async def test_agent_team_capacity_keeps_a_sprint_breakdown_for_the_total():
+    # A sprint that carries its own breakdown still decides the total.
+    planned = FakeSprint(SPRINT.start_date, SPRINT.end_date)
+    planned.capacity_breakdown, planned.capacity_hours = {"alice": 15}, 15
+    out = await DatabaseTools(_session([planned], [], [FakeMember(id="alice")])).get_team_capacity()
+    assert out["total_capacity_hours"] == 15
+    assert out["capacity_breakdown"] == {"alice": 15}
