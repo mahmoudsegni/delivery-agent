@@ -59,6 +59,14 @@ const TYPE_META: Record<string, { label: string; approveHint: string; approveLab
     label: 'Scope change',
     approveHint: 'Approving accepts the proposed scope reduction.',
   },
+  retro_digest: {
+    label: 'Sprint retro',
+    approveHint: 'Approving saves the digest to the sprint page.',
+  },
+  release_notes: {
+    label: 'Release notes',
+    approveHint: 'Approving saves the notes to the sprint page.',
+  },
   standup: {
     label: 'Standup summary',
     approveHint: 'Approving posts this digest to the team channel.',

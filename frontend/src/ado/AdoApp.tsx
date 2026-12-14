@@ -142,7 +142,9 @@ export function AdoApp() {
         {page === 'portfolio' && <PortfolioView onOpenStream={openStream} />}
         {page === 'stream' && streamId && <StreamView streamId={streamId} />}
         {page === 'workforce' && <WorkforceView />}
-        {page === 'delivery' && <SprintDashboard sprintId={sprintId} onSelectSprint={openSprint} />}
+        {page === 'delivery' && (
+          <SprintDashboard sprintId={sprintId} onSelectSprint={openSprint} onOpenProposals={() => setPage('proposals')} />
+        )}
         {page === 'roadmap' && <RoadmapView streamId={streamId} onSelectStream={setStreamId} />}
         {page === 'flow' && <FlowView streamId={streamId} onSelectStream={setStreamId} />}
       </main>

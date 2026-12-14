@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { CalendarClock, RefreshCw } from 'lucide-react';
 import {
-  useBurndown, useForecast, useSnapshotSprint, useSprintDashboard, useSprints, useVelocity,
+  useBurndown, useForecast, useSnapshotSprint, useSprintDashboard, useSprints, useSprintDraft, useVelocity,
 } from '../../hooks/useApi';
+import { DRAFT_BUTTONS, draftAvailability } from '../../lib/draftActions';
+import { errMsg } from '../../lib/helpers';
 import { BarChart, Legend, LineChart, Meter, HBars, shortDate } from '../../ui/charts';
 import { withProjection } from '../../lib/burndownGuides';
 import { Badge } from '../../ui/Badge';
@@ -30,6 +32,7 @@ const FACTOR_META: Record<string, { label: string; note: string }> = {
 interface Props {
   sprintId: string | null;
   onSelectSprint: (id: string | null) => void;
+  onOpenProposals: () => void;
 }
 
 /**
@@ -38,13 +41,14 @@ interface Props {
  * These are the classic delivery instruments and none of them existed — the
  * burndown component was deleted and velocity was stored but never surfaced.
  */
-export function SprintDashboard({ sprintId, onSelectSprint }: Props) {
+export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: Props) {
   const { data: sprints } = useSprints();
   const { data: dash, isPending, error } = useSprintDashboard(sprintId);
   const { data: burndown } = useBurndown(dash?.sprint_id ?? null);
   const { data: forecast } = useForecast(dash?.sprint_id ?? null);
   const { data: velocity } = useVelocity(dash?.stream_id ?? null, 8);
   const snapshot = useSnapshotSprint();
+  const draft = useSprintDraft();
   const [showAll, setShowAll] = useState(false);
 
   const burndownSeries = useMemo(() => {
@@ -134,6 +138,7 @@ export function SprintDashboard({ sprintId, onSelectSprint }: Props) {
   const stale = dash.stale_tasks;
   const load = showAll ? dash.team_load : dash.team_load.filter((m) => m.assigned_hours > 0 || m.in_progress > 0);
   const mean = velocity?.rolling_mean ?? null;
+  const availability = draftAvailability(dash);
 
   // Negative days_remaining means the sprint end date has passed but it is
   // still marked active — say so rather than printing "-30 days left".
@@ -157,10 +162,30 @@ export function SprintDashboard({ sprintId, onSelectSprint }: Props) {
           >
             {snapshot.isPending ? 'Snapshotting…' : 'Snapshot now'}
           </Button>
+          {DRAFT_BUTTONS.map(({ kind, label }) => (
+            <Button
+              key={kind}
+              variant="secondary"
+              disabled={!availability[kind].enabled || draft.isPending}
+              title={availability[kind].reason}
+              onClick={() => draft.mutate({ sprintId: dash.sprint_id, kind })}
+            >
+              {draft.isPending && draft.variables?.kind === kind ? 'Drafting…' : label}
+            </Button>
+          ))}
         </div>
       </header>
 
       <div className="content">
+        {draft.isError && (
+          <div className="alert alert-error" style={{ marginBottom: 16 }}>{errMsg(draft.error, 'Draft failed')}</div>
+        )}
+        {draft.isSuccess && (
+          <div className="alert alert-success" style={{ marginBottom: 16 }}>
+            Draft ready — review it on the Proposals page.
+            <Button variant="ghost" onClick={onOpenProposals}>Open Proposals</Button>
+          </div>
+        )}
         {dash.goal && <p className="dash-intro">{dash.goal}</p>}
         {dash.release_notes && <div className="card"><Markdown text={dash.release_notes} /></div>}
         {dash.retrospective_notes && <div className="card"><Markdown text={dash.retrospective_notes} /></div>}

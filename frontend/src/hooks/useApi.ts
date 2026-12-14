@@ -13,8 +13,9 @@ import {
   getSprintDashboard, getTeamLoad, getVelocity, getDeliverySummary, getIntegrationHealth,
   getCostByStream, getWorkforceTrend, getFlowMetrics, getRoadmap, getBurndown, snapshotSprint,
   getForecast, getInvestmentProfile, getInvestmentTrend, getLlmUsage, getGrooming,
-  search,
+  search, draftSprint,
 } from '../lib/api';
+import type { SprintDraftKind } from '../lib/draftActions';
 
 export const taskKeys = { all: ['tasks'] as const };
 export const teamKeys = { all: ['team-members'] as const };
@@ -480,6 +481,18 @@ export function useForecast(sprintId?: string | null) {
     queryFn: () => getForecast(sprintId as string),
     enabled: Boolean(sprintId),
     refetchInterval: 60_000,
+  });
+}
+
+/** Start a retro / release-notes / scope-cut draft; it lands in the proposals and decision lists. */
+export function useSprintDraft() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { sprintId: string; kind: SprintDraftKind }) => draftSprint(v.sprintId, v.kind),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: proposalKeys.all });
+      qc.invalidateQueries({ queryKey: decisionKeys.all });
+    },
   });
 }
 

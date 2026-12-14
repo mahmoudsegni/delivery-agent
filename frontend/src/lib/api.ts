@@ -9,6 +9,7 @@ import type {
   SprintBurndown, SprintDashboard, SprintForecast, TeamLoadRow, VelocityResponse, WorkforceTrend,
   SearchResults,
 } from '../types';
+import type { SprintDraftKind } from './draftActions';
 
 // Base URL for the backend. Empty in local dev (`npm run dev`) so paths stay
 // relative ("/api/v1/...") and flow through the Vite proxy. Set at build time
@@ -445,6 +446,14 @@ export async function getForecast(sprintId: string): Promise<SprintForecast> {
 export async function snapshotSprint(sprintId: string): Promise<{ snapshotted: boolean }> {
   return json<{ snapshotted: boolean }>(
     await apiFetch(`/api/v1/dashboard/sprint/${sprintId}/snapshot`, { method: 'POST' }),
+  );
+}
+
+// Starts a retro / release-notes / scope-cut draft. The server's 400/409
+// detail ("… is already pending review") surfaces through json()'s error path.
+export async function draftSprint(sprintId: string, kind: SprintDraftKind): Promise<Proposal> {
+  return json<Proposal>(
+    await apiFetch(`/api/v1/sprints/${sprintId}/${kind}`, { method: 'POST', headers: JSON_HEADERS }),
   );
 }
 
