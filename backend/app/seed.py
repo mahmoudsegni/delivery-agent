@@ -73,6 +73,31 @@ TASKS = [
     (4124, "Security audit for release 2.0", "review", "Aisha Rahman", 24),
 ]
 
+# One line per task, so /groom's "unrefined" (no description) shows a mixed backlog in the
+# demo. Deliberately missing: 4108, 4110, 4121 — three open items, so /groom lists exactly three unrefined.
+DESCRIPTIONS = {
+    4101: "Regression pass over the whole storefront before the Cycle 6 release: cart, checkout, order status, notifications.",
+    4103: "Catalog admins add a section (name, position, visibility) without a deploy; it appears in the storefront navigation.",
+    4104: "A cart owner invites a second user by email; both see live cart updates and either can check out.",
+    4105: "Email + push on every status change (confirmed, shipped, delivered), each with the deep link to the order.",
+    4106: "Order history page: per-order status, ETA and the carrier's tracking link.",
+    4107: "Live delivery map on the order page — driver position refreshed every 30s, ETA included.",
+    4109: "Loyalty data-access layer: every Get* service moves to the new points schema with read replicas.",
+    4111: "Spike: serve the storefront's top 20 routes through the CDN and measure TTFB from three regions.",
+    4112: "Group orders: the initiator sends an invite link; invitees add items before the initiator pays.",
+    4113: "Saved addresses in the iOS app — list, default flag, and a picker at checkout.",
+    4114: "Contact picker (iOS + Android) for group-order invites, with the permission-denied path handled.",
+    4115: "Entity Framework migrations leave the main assembly: a dedicated migrations project the DBA runs.",
+    4116: "Silent push for order updates so the app refreshes the order list without waking the user.",
+    4117: "A per-channel flag that keeps hold-status notifications from customers until finance releases them.",
+    4118: "Swap the single Redis endpoint for Sentinel (three nodes) in every environment; connection string in Key Vault.",
+    4119: "Ship application and access logs to the Elastic cluster: index templates, retention, and the dashboards on-call reads.",
+    4120: "Order-action emails (confirm, ship, deliver) move to dynamic templates so marketing edits the copy.",
+    4122: "Code review of the V0 branch, conflict resolution and the merge plan into development.",
+    4123: "The points wallet loads its first page in under 300ms and fetches the rest in the background.",
+    4124: "External pen test + dependency scan before 2.0; findings tracked with severity and owner.",
+}
+
 # Which tasks belong to which stream's active sprint (by external_id).
 MESSAGING_IDS = {
     4101, 4103, 4104, 4105, 4106, 4107,
@@ -243,6 +268,7 @@ async def seed(if_empty: bool = False) -> None:
                 source="local",
                 sprint_id=sprint_id,
                 feature_id=ext_to_feature_id.get(external_id),
+                description=DESCRIPTIONS.get(external_id),
             )
             # Backdate selected in-progress tasks so they count as blockers.
             if external_id in BLOCKER_IDS:
