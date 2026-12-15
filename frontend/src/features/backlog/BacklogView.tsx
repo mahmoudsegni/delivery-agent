@@ -31,6 +31,7 @@ function HygieneChips() {
     ['unestimated', '📐', s.unestimated],
     ['unassigned', '👤', s.unassigned],
     ['duplicate', '🔁', s.duplicates],
+    ['unrefined', '📝', s.unrefined],
   ] as const;
   if (entries.every(([, , n]) => n === 0)) {
     return <span className="filter-chip hygiene-chip">Backlog is clean ✨</span>;

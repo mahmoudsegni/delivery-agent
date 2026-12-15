@@ -41,7 +41,7 @@ _HELP_TEXT = (
     "/blockers — what's stuck right now (no LLM needed)\n"
     "/team — capacity vs assigned load this sprint (no LLM needed)\n"
     "/flow — cycle time, throughput, aging WIP (no LLM needed)\n"
-    "/groom — backlog hygiene: stale, unestimated, unassigned, duplicate titles (no LLM needed)\n"
+    "/groom — backlog hygiene: stale, unestimated, unassigned, duplicate titles, unrefined (no LLM needed)\n"
     "/usage — LLM spend, last 7 days\n"
     "/decisions — what's waiting on you: pending approvals, escalations first\n"
     "/approve <id> [reason] — approve a pending proposal (ids come from /decisions)\n"
@@ -334,6 +334,7 @@ async def run_command(
             f"🧹 Backlog hygiene — {s['stale']} stale · "
             f"{s['unestimated']} unestimated · {s['unassigned']} unassigned"
             + (f" · {s['duplicates']} duplicate" if s["duplicates"] else "")
+            + (f" · {s['unrefined']} unrefined" if s["unrefined"] else "")
         )
         return ("\n".join([header] + lines))[:4000]
     if command == "/team":

@@ -350,7 +350,7 @@ class AgentAnalysisService:
     # Backlog grooming (no LLM)
     # ------------------------------------------------------------------
     async def grooming_data(self) -> dict[str, Any]:
-        """Pure backlog-hygiene facts: stale / unestimated / unassigned / duplicates. No LLM."""
+        """Pure backlog-hygiene facts: stale / unestimated / unassigned / duplicates / unrefined. No LLM."""
         as_of = await self._data_as_of()
         cutoff = as_of - timedelta(days=max(1, int(settings.groom_stale_days)))
         non_done = Task.status != "done"
@@ -368,6 +368,11 @@ class AgentAnalysisService:
         unestimated = [t for t in all_open if t.story_points is None]
         unassigned = [t for t in all_open if t.assignee_id is None]
         duplicates = duplicate_titles(all_open)
+        # Staive's "Backlog Quality Control": an item with no description gives the sprint
+        # draft a title and nothing to plan from. Every provider fills description (GitHub
+        # body, Jira / Linear description, TFS, the seed); acceptance_criteria is TFS-only,
+        # so it is not read here.
+        unrefined = [t for t in all_open if not (t.description or "").strip()]
 
         def _item(category: str, t: Task) -> dict[str, Any]:
             since = _aware(t.state_changed_at or t.updated_at or t.created_at)
@@ -384,12 +389,14 @@ class AgentAnalysisService:
                 "unestimated": len(unestimated),
                 "unassigned": len(unassigned),
                 "duplicates": len(duplicates),
+                "unrefined": len(unrefined),
             },
             "items": (
                 [_item("stale", t) for t in stale[:10]]
                 # Right after the stale items: /groom shows the first ten rows, and
                 # on a real backlog the unestimated/unassigned lists run long.
                 + [{**_item("duplicate", t), "of": item_ref(o)} for t, o in duplicates[:20]]
+                + [_item("unrefined", t) for t in unrefined]
                 + [_item("unestimated", t) for t in unestimated]
                 + [_item("unassigned", t) for t in unassigned]
             ),
