@@ -90,6 +90,7 @@ the tracker or message the team on its own. That invariant is the product.
 ```bash
 git clone https://github.com/mahmoudsegni/delivery-agent.git
 cd delivery-agent
+./install.sh           # writes .env in demo mode when missing, then:
 docker compose up -d   # first boot: migrations + fictional demo team (DB empty only)
 # Web UI:      http://localhost:3002   (set WEB_PORT in .env to change)
 # API docs:    http://localhost:8002/docs   (FastAPI OpenAPI; API_PORT)
@@ -236,7 +237,8 @@ add the header:
 - [x] Read-only MCP server at `/mcp` (Claude/Cursor: snapshot, backlog, sprints, forecast)
 - [x] Slack adapter alongside Telegram — morning brief + watchdog DMs + standup Q&A in DM; inbound: `/decisions` with Approve / Deny buttons
 - [x] Demo mode with pre-recorded agent sessions (no LLM key needed)
-- [ ] Self-host quickscript + Helm chart
+- [x] Self-host quickscript (`./install.sh` — demo-mode `.env` on first run, `--dry-run` prints the plan)
+- [ ] Helm chart (when a Kubernetes user asks)
 
 ## Contributing & license
 
