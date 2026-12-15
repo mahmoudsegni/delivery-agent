@@ -4,8 +4,9 @@
 its own identity gate (Telegram: the chat is linked via ``/start``; Webex and
 Slack: the sender's email) and calls this only once the caller is known. Mutating
 and conversational commands (``/start``, ``/approve``, ``/reject``) stay in
-``telegram_bot.py`` — on Slack the buttons decide; ``/skip``, ``/ask`` and ``/reset``
-have Slack twins in the webhook.
+``telegram_bot.py`` — on Slack the buttons decide and ``/skip``, ``/ask`` and
+``/reset`` have twins in the webhook; on Webex the webhook answers every command
+but ``/start`` (#134).
 """
 
 from datetime import datetime, timedelta, timezone

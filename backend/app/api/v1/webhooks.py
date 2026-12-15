@@ -35,7 +35,7 @@ from app.models.team import TeamMember
 from app.services.ask_service import ASK_USAGE, RESET_REPLY
 from app.services.brief_service import BriefService
 from app.services.standup_service import StandupService
-from app.tasks.standup_tasks import answer_slack_ask, close_standup_round
+from app.tasks.standup_tasks import answer_slack_ask, answer_webex_ask, close_standup_round
 from app.tasks.tfs_tasks import sync_tfs_tasks
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -150,11 +150,12 @@ async def azure_devops_webhook(request: Request) -> dict[str, str]:
 
 @router.post("/webex")
 async def webex_webhook(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    """Signed Webex ``messages.created`` → answer a read command in that room (#112).
+    """Signed Webex ``messages.created`` → answer a command in that room (#112, #134).
 
     Identity is the sender's email, matched case-insensitively against
     ``TeamMember.email`` — no linking flow. Everything runs inline: Webex wants
-    a 2xx within seconds and every read command is a few DB queries.
+    a 2xx within seconds and every command is a few DB queries — only ``/ask``
+    outruns the window, and answers from the worker a moment later.
     """
     if not (settings.webex_bot_token and settings.webex_webhook_secret and settings.app_public_url):
         raise HTTPException(
@@ -180,8 +181,48 @@ async def webex_webhook(request: Request, db: AsyncSession = Depends(get_db)) ->
     if member is None:
         await client.send_to_room(msg["roomId"], _TEAM_PAGE_HINT)
         return {"status": "unknown_member"}
-    await client.send_to_room(msg["roomId"], await run_command(db, text))
+    await client.send_to_room(msg["roomId"], await _webex_command(db, member, msg["roomId"], text))
     return {"status": "handled"}
+
+
+_WEBEX_HELP = "\n".join(
+    line for line in _HELP_TEXT.splitlines() if not line.startswith("/start")
+)
+# The LLM outruns the webhook window (Slack's three seconds, Webex's few): this
+# goes back at once and the worker posts the answer — Slack through the
+# response_url, Webex to the room.
+_ASK_HOLDING = "Thinking — the answer replaces this line in a moment."
+
+
+async def _forget_ask(key: str) -> str:
+    """``/reset`` for one conversation key (a Slack user id, a Webex member's email)."""
+    r = standup_state.get_redis()
+    try:
+        await standup_state.delete_ask_history(r, key)
+    finally:
+        await r.aclose()
+    return RESET_REPLY
+
+
+async def _webex_command(db: AsyncSession, member: TeamMember, room_id: str, text: str) -> str:
+    """The reply to one Webex command from a known member; the caller posts it to the room."""
+    command, _, rest = text.partition(" ")
+    rest = rest.strip()
+    if command in ("/approve", "/reject"):
+        return await decide_from_chat(db, text, command, member.name)
+    if command == "/skip":
+        return await StandupService(db).mark_member_skipped(member, rest)
+    if command == "/ask":
+        if not rest:
+            return ASK_USAGE
+        # Memory keyed by the member's email — what every Webex path resolves to.
+        answer_webex_ask.delay(room_id, member.email, rest)
+        return _ASK_HOLDING
+    if command == "/reset":
+        return await _forget_ask(member.email)
+    if command == "/help":
+        return _WEBEX_HELP
+    return await run_command(db, text)
 
 
 # --- Slack inbound (issue #120): one Request URL serves the three shapes Slack
@@ -200,9 +241,6 @@ _SLACK_HELP = "\n".join(
 _DENY_FORM_FAILED = (
     "Couldn't open the reason form — try again in a moment, or deny it on the Proposals page."
 )
-# The LLM outruns Slack's three-second window: this goes back at once, the worker
-# replaces it with the answer through the response_url.
-_ASK_HOLDING = "Thinking — the answer replaces this line in a moment."
 
 
 def _slack_command_name(form: dict[str, list[str]]) -> tuple[str, str]:
@@ -302,12 +340,7 @@ async def _slack_command(db: AsyncSession, form: dict[str, list[str]]) -> dict[s
         answer_slack_ask.delay(form["response_url"][0], form["user_id"][0], rest)
         return {"response_type": "ephemeral", "text": _ASK_HOLDING}
     elif command == "/reset":
-        r = standup_state.get_redis()
-        try:
-            await standup_state.delete_ask_history(r, form["user_id"][0])
-        finally:
-            await r.aclose()
-        reply = RESET_REPLY
+        reply = await _forget_ask(form["user_id"][0])
     else:
         reply = _SLACK_HELP if command == "/help" else await run_command(
             db, command, brief_text=BriefService.to_slack_text

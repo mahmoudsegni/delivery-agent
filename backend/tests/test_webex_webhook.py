@@ -4,7 +4,9 @@ TestClient drives the real middleware stack (passcode gate included);
 ``get_db`` is swapped for a one-query fake (the member lookup), ``WebexClient``
 for a recorder and ``run_command`` for a recorder — so "handled" means "the
 right text went to the right room", never "the network answered". The
-signature is computed here exactly as the route computes it.
+signature is computed here exactly as the route computes it. The act commands
+(``/approve`` … ``/reset``, #134) get recorders too, and the ``/ask`` task is
+driven with a fake session / LLM / client / Redis like ``test_slack_ask``.
 """
 
 import hashlib
@@ -20,9 +22,11 @@ from app.api.v1 import webhooks
 from app.config import settings
 from app.database import get_db
 from app.integrations import commands, webex_client
-from app.integrations.webex_client import WebexClient
+from app.integrations.webex_client import WebexClient, WebexError
 from app.main import app
 from app.models.team import TeamMember
+from app.services.ask_service import ASK_USAGE, RESET_REPLY
+from app.tasks import standup_tasks
 
 SECRET = "spark-sec"
 MSG_ID = "Y2lzY29zcGFyazovL3VzL01FU1NBR0Uvabc"
@@ -112,6 +116,44 @@ def _post(box, *, msg=None, secret=SECRET, sign=True, **event_over):
     return TestClient(app).post("/api/v1/webhooks/webex", content=body, headers=headers)
 
 
+DECIDED = "✅ Approved #a1b2c3d4 — Ship the retry job"
+SKIPPED = "Marked out of today's standup."
+
+
+@pytest.fixture()
+def acts(webex, monkeypatch):
+    """On top of ``webex``: the act commands' collaborators as recorders."""
+    webex.decided, webex.skipped, webex.dispatched, webex.deleted, webex.closed = [], [], [], [], 0
+
+    async def _decide(db, text, command, reviewer):
+        webex.decided.append((db, text, command, reviewer))
+        return DECIDED
+
+    class FakeStandup:
+        def __init__(self, db):
+            pass
+
+        async def mark_member_skipped(self, member, reason):
+            webex.skipped.append((member, reason))
+            return SKIPPED
+
+    async def _delete(key):
+        webex.deleted.append(key)
+
+    async def _aclose():
+        webex.closed += 1
+
+    monkeypatch.setattr(webhooks, "decide_from_chat", _decide)
+    monkeypatch.setattr(webhooks, "StandupService", FakeStandup)
+    monkeypatch.setattr(
+        webhooks, "answer_webex_ask", SimpleNamespace(delay=lambda *a: webex.dispatched.append(a))
+    )
+    monkeypatch.setattr(
+        webhooks.standup_state, "get_redis", lambda: SimpleNamespace(delete=_delete, aclose=_aclose)
+    )
+    return webex
+
+
 def test_signed_command_from_a_member_is_answered_in_its_room(webex):
     r = _post(webex, msg={"text": "  /status  ", "personEmail": "Sarah@Northwind.dev"})
     assert r.status_code == 200 and r.json() == {"status": "handled"}
@@ -124,16 +166,153 @@ def test_signed_command_from_a_member_is_answered_in_its_room(webex):
     assert "lower(team_members.email) = 'sarah@northwind.dev'" in sql  # identity = email, case-insensitive
 
 
-def test_help_is_the_real_help_text(webex, monkeypatch):
-    monkeypatch.setattr(webhooks, "run_command", commands.run_command)  # /help touches no DB
+def test_help_is_the_real_help_minus_start(webex):
     _post(webex)
-    assert webex.sent == [(ROOM, commands._HELP_TEXT)]
+    [(_, reply)] = webex.sent
+    assert reply == "\n".join(
+        line for line in commands._HELP_TEXT.splitlines() if not line.startswith("/start")
+    )
+    assert "/start" not in reply
+    for kept in ("/approve", "/reject", "/skip", "/ask", "/reset", "/decisions"):
+        assert any(line.startswith(kept) for line in reply.splitlines()), kept
+    assert webex.ran == []  # answered before the read runner
 
 
-def test_telegram_only_commands_get_the_unknown_line(webex, monkeypatch):
+def test_start_is_still_telegram_only(webex, monkeypatch):
     monkeypatch.setattr(webhooks, "run_command", commands.run_command)
-    _post(webex, msg={"text": "/approve a1b2c3d4"})
-    assert webex.sent == [(ROOM, "Unknown command /approve. Send /help to see what I understand.")]
+    _post(webex, msg={"text": "/start 1234"})
+    assert webex.sent == [(ROOM, "Unknown command /start. Send /help to see what I understand.")]
+
+
+# --- the act commands (#134): everything Telegram and Slack could already do, typed in the room
+
+
+def test_approve_and_reject_decide_through_the_shared_path(acts):
+    for verb, tail in (("approve", "ship it"), ("reject", "no time")):
+        text = f"/{verb} #a1b2c3d4 {tail}"
+        assert _post(acts, msg={"text": text}).json() == {"status": "handled"}
+        assert acts.sent[-1] == (ROOM, DECIDED)
+    assert acts.decided == [
+        (acts.db, "/approve #a1b2c3d4 ship it", "/approve", "Sarah Chen"),
+        (acts.db, "/reject #a1b2c3d4 no time", "/reject", "Sarah Chen"),
+    ]
+    assert acts.ran == []  # never the read runner
+
+
+def test_skip_marks_the_caller_out(acts):
+    assert _post(acts, msg={"text": "/skip out sick"}).json() == {"status": "handled"}
+    assert _post(acts, msg={"text": "/skip"}).json() == {"status": "handled"}
+    assert acts.skipped == [(acts.db.member, "out sick"), (acts.db.member, "")]
+    assert acts.sent == [(ROOM, SKIPPED), (ROOM, SKIPPED)]
+
+
+def test_ask_without_a_question_is_the_usage_line(acts):
+    _post(acts, msg={"text": "/ask"})
+    assert acts.sent == [(ROOM, ASK_USAGE)] and acts.dispatched == []
+
+
+def test_ask_answers_a_holding_line_and_dispatches_the_answer(acts):
+    assert _post(acts, msg={"text": "/ask what slipped?"}).json() == {"status": "handled"}
+    assert acts.sent == [(ROOM, webhooks._ASK_HOLDING)]
+    assert acts.dispatched == [(ROOM, SARAH, "what slipped?")]  # remembered by email
+
+
+def test_reset_clears_the_ask_memory_under_the_email(acts):
+    _post(acts, msg={"text": "/reset"})
+    assert acts.sent == [(ROOM, RESET_REPLY)]
+    assert acts.deleted == [f"telegram:ask:{SARAH}"] and acts.closed == 1  # the full key
+
+
+def test_an_unknown_email_acts_on_nothing(acts):
+    acts.db.member = None
+    for text in ("/approve #a1b2c3d4", "/skip", "/ask q", "/reset"):
+        assert _post(acts, msg={"text": text}).json() == {"status": "unknown_member"}
+    assert acts.sent == [(ROOM, TEAM_PAGE_HINT)] * 4  # the identity gate sits above the dispatch
+    assert acts.decided == acts.skipped == acts.dispatched == acts.deleted == [] and acts.closed == 0
+
+
+# --- the Webex /ask task: the Slack body (test_slack_ask) with the room and the email
+
+
+class _Redis:
+    def __init__(self):
+        self.data, self.closed = {}, 0
+
+    async def get(self, key):
+        return self.data.get(key)
+
+    async def set(self, key, value, ex=None):
+        self.data[key] = value
+
+    async def aclose(self):
+        self.closed += 1
+
+
+class _Session:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+def _wire_ask(monkeypatch, *, answer="Two items slipped", post_error=None):
+    box = SimpleNamespace(asked=[], posted=[], redis=_Redis())
+
+    class FakeAsk:
+        def __init__(self, session):
+            pass
+
+        async def answer(self, question, history=None):
+            box.asked.append(question)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    class FakeWebex:
+        def __init__(self, token, base_url=None):
+            box.client = (token, base_url)
+
+        async def send_to_room(self, room_id, markdown):
+            if post_error is not None:
+                raise post_error
+            box.posted.append((room_id, markdown))
+
+    monkeypatch.setattr(standup_tasks, "create_task_session", _Session)
+    monkeypatch.setattr(standup_tasks, "AskService", FakeAsk)
+    monkeypatch.setattr(standup_tasks, "WebexClient", FakeWebex)
+    monkeypatch.setattr(standup_tasks.standup_state, "get_redis", lambda: box.redis)
+    monkeypatch.setattr(settings, "webex_bot_token", "tok")
+    monkeypatch.setattr(settings, "webex_api_base", "https://webex.example/api/v1")
+    return box
+
+
+async def test_the_webex_ask_task_answers_to_the_room_and_remembers_by_email(monkeypatch):
+    box = _wire_ask(monkeypatch)
+    assert await standup_tasks._answer_webex_ask(ROOM, SARAH, "what slipped?") == {
+        "status": "answered"
+    }
+    assert box.asked == ["what slipped?"]
+    assert box.posted == [(ROOM, "Two items slipped")]
+    assert box.client == ("tok", "https://webex.example/api/v1")
+    assert json.loads(box.redis.data[f"telegram:ask:{SARAH}"]) == [
+        {"role": "user", "content": "what slipped?"},
+        {"role": "assistant", "content": "Two items slipped"},
+    ]
+    assert box.redis.closed == 1
+    assert standup_tasks.answer_webex_ask.name == "app.tasks.standup_tasks.answer_webex_ask"
+
+
+async def test_a_refused_webex_ask_post_is_logged_not_raised(monkeypatch, caplog):
+    box = _wire_ask(
+        monkeypatch,
+        answer=RuntimeError("llm down"),
+        post_error=WebexError(403, "blocked: Webex is not live"),
+    )
+    out = await standup_tasks._answer_webex_ask(ROOM, SARAH, "mood?")
+    assert out == {"status": "failed"}  # the failed turn, not the refused post
+    assert box.posted == [] and box.redis.data == {} and box.redis.closed == 1
+    assert "blocked: Webex is not live" in caplog.text
 
 
 def test_unknown_email_gets_the_team_page_hint(webex):

@@ -1,10 +1,12 @@
 """Celery tasks for the standup flow: scheduled start, DMs, and analysis — plus
-the Slack ``/ask`` answer, which runs here because the LLM outruns Slack's three-second window.
+the Slack and Webex ``/ask`` answers, which run here because the LLM outruns the
+webhook window.
 """
 
 import asyncio
 import logging
 import re
+from collections.abc import Awaitable, Callable
 
 from celery import Task
 from sqlalchemy import select
@@ -15,6 +17,7 @@ from app.integrations.slack_client import SlackClient, SlackError, SlackRecipien
 from app.integrations.telegram_client import TelegramClient
 from app.integrations.webex_client import (
     WebexClient,
+    WebexError,
     WebexRecipientError,
     can_deliver,
     is_reachable,
@@ -208,23 +211,23 @@ def nudge_pending_standup(self: Task) -> dict:
     return asyncio.run(_nudge())
 
 
-async def _answer_slack_ask(response_url: str, user_id: str, question: str) -> dict:
-    """One Slack ``/ask``: answer with the last turns, remember this one, replace the holding line.
-
-    Slack gives a slash command three seconds and the LLM takes longer, so the
-    webhook acknowledged already; the answer goes through the ``response_url``
-    (``replace_original``, usable for 30 minutes). History is keyed by the Slack
-    user id — the same Redis helpers Telegram keys by chat id; the two never collide.
+async def _answer_and_remember(
+    key: str, question: str, post: Callable[[str], Awaitable[None]]
+) -> dict:
+    """The body of a chat ``/ask`` answered off the request (Slack, Webex): answer with
+    the last turns, remember this one, hand the answer to ``post`` — which owns its
+    transport's errors. ``key`` is the transport's conversation key: a Slack user id,
+    a Webex member's email.
     """
     redis = standup_state.get_redis()
     try:
-        history = await standup_state.get_ask_history(redis, user_id)
+        history = await standup_state.get_ask_history(redis, key)
         try:
             async with create_task_session() as session:
                 answer = (await AskService(session).answer(question, history=history))[:4000]
             await standup_state.set_ask_history(
                 redis,
-                user_id,
+                key,
                 (history or [])
                 + [
                     {"role": "user", "content": question},
@@ -232,8 +235,24 @@ async def _answer_slack_ask(response_url: str, user_id: str, question: str) -> d
                 ],
             )
         except Exception:  # noqa: BLE001 - answer the caller, never park the worker
-            logger.exception("Slack /ask failed for user %s", user_id)
+            logger.exception("Chat /ask failed for %s", key)
             answer = ASK_FAILED  # a failed turn is not remembered, as on Telegram
+        await post(answer)
+        return {"status": "failed" if answer == ASK_FAILED else "answered"}
+    finally:
+        await redis.aclose()
+
+
+async def _answer_slack_ask(response_url: str, user_id: str, question: str) -> dict:
+    """One Slack ``/ask``: the shared body, the answer replacing the holding line.
+
+    Slack gives a slash command three seconds and the LLM takes longer, so the
+    webhook acknowledged already; the answer goes through the ``response_url``
+    (``replace_original``, usable for 30 minutes). History is keyed by the Slack
+    user id — the same Redis helpers Telegram keys by chat id; the two never collide.
+    """
+
+    async def post(answer: str) -> None:
         try:
             await SlackClient(settings.slack_bot_token).respond(
                 response_url,
@@ -241,12 +260,34 @@ async def _answer_slack_ask(response_url: str, user_id: str, question: str) -> d
             )
         except SlackError as exc:  # an expired response_url: the holding line stays
             logger.warning("Slack /ask answer for %s failed to post: %s", user_id, exc)
-        return {"status": "failed" if answer == ASK_FAILED else "answered"}
-    finally:
-        await redis.aclose()
+
+    return await _answer_and_remember(user_id, question, post)
+
+
+async def _answer_webex_ask(room_id: str, email: str, question: str) -> dict:
+    """One Webex ``/ask``: the Slack shape with two swaps — the memory is keyed by the
+    member's email and the answer is posted to the room the question was asked in
+    (a refused send — not live — is logged, not raised: the holding line stays).
+    """
+
+    async def post(answer: str) -> None:
+        try:
+            await WebexClient(
+                settings.webex_bot_token, base_url=settings.webex_api_base
+            ).send_to_room(room_id, answer)
+        except WebexError as exc:
+            logger.warning("Webex /ask answer for room %s failed to post: %s", room_id, exc)
+
+    return await _answer_and_remember(email, question, post)
 
 
 @celery_app.task(bind=True)
 def answer_slack_ask(self: Task, response_url: str, user_id: str, question: str) -> dict:
     """Answer a Slack ``/ask`` off the request (the webhook already sent the holding line)."""
     return asyncio.run(_answer_slack_ask(response_url, user_id, question))
+
+
+@celery_app.task(bind=True)
+def answer_webex_ask(self: Task, room_id: str, email: str, question: str) -> dict:
+    """Answer a Webex ``/ask`` off the request (the webhook already sent the holding line)."""
+    return asyncio.run(_answer_webex_ask(room_id, email, question))

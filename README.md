@@ -119,7 +119,7 @@ approval UI, board, and analytics work without one.
 |---|---|
 | Backend | FastAPI · SQLAlchemy 2 (async) · Alembic · Celery (worker + beat) · PostgreSQL · Redis |
 | Frontend | React 18 · TypeScript · Vite · Tailwind |
-| Bot | Telegram (aiogram) — standups, digests, approvals · Slack (brief, standup digest, watchdog DMs, standup Q&A in DM, the read commands, /decisions with Approve/Deny buttons — Deny asks for a reason — plus /skip, /ask, /reset) + Webex (brief, standup digest, DMs, read commands) |
+| Bot | Telegram (aiogram) — standups, digests, approvals · Slack (brief, standup digest, watchdog DMs, standup Q&A in DM, the read commands, /decisions with Approve/Deny buttons — Deny asks for a reason — plus /skip, /ask, /reset) + Webex (brief, standup digest, DMs, read commands, /approve / /reject, /skip, /ask, /reset) |
 | Sync | Azure DevOps Server / TFS REST API, offline-tolerant |
 | Agent | LLM with tool calling, deterministic fallbacks when offline |
 
@@ -199,8 +199,10 @@ or one `/da` command with the read as its text) — `/decisions` with Approve / 
 buttons (Deny asks for a reason) — and `/skip`, `/ask` and `/reset` (an `/ask` answer
 lands a moment later, when the worker replaces its holding line)
 (`POST /api/v1/webhooks/slack`, signed with `SLACK_SIGNING_SECRET`); Webex = morning
-brief + standup digest + DMs + the read commands inbound (`/help … /usage`,
-`/decisions`) via `POST /api/v1/webhooks/webex`, which needs a reachable `APP_PUBLIC_URL`
+brief + standup digest + DMs + every command inbound but `/start` (`/help … /usage`,
+`/decisions`, `/approve` / `/reject`, `/skip`, `/ask` — its answer lands a moment
+later in the same room — and `/reset`) via `POST /api/v1/webhooks/webex`, which
+needs a reachable `APP_PUBLIC_URL`
 (`SLACK_*` / `WEBEX_*`, fail-closed until `*_LIVE=true`).
 
 ### MCP server
