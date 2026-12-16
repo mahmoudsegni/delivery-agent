@@ -15,6 +15,7 @@ from app.schemas.team import (
     AbsenceCreate,
     AbsenceListResponse,
     AbsenceResponse,
+    TeamAbsenceCreate,
     TeamMemberCreate,
     TeamMemberListResponse,
     TeamMemberResponse,
@@ -232,6 +233,30 @@ async def list_absences(
     return AbsenceListResponse(
         absences=[AbsenceResponse.model_validate(a) for a in absences]
     )
+
+
+@router.post("/absences", response_model=AbsenceListResponse, status_code=status.HTTP_201_CREATED)
+async def create_team_absence(
+    data: TeamAbsenceCreate,
+    db: AsyncSession = Depends(get_db),
+) -> AbsenceListResponse:
+    """
+    Record one dated absence per member — a public holiday, entered once.
+
+    Args:
+        data: Inclusive date range + optional note; ``member_ids`` omitted = every available member
+        db: Database session
+
+    Returns:
+        The created absences (one row per member)
+
+    Raises:
+        404: If any listed member does not exist (nothing is added)
+        422: If dates are invalid
+    """
+    service = TeamService(db)
+    absences = await service.create_team_absence(data)
+    return AbsenceListResponse(absences=[AbsenceResponse.model_validate(a) for a in absences])
 
 
 @router.post(

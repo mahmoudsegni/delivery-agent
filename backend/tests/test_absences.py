@@ -5,15 +5,22 @@ the agent's sprint-draft capacity rows consume; the SQL around it follows the
 one-query patterns already covered elsewhere.
 """
 
-from datetime import date
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from app.agents.tools import DatabaseTools
-from app.schemas.team import AbsenceCreate
+from app.config import settings
+from app.database import get_db
+from app.main import app
+from app.schemas.team import AbsenceCreate, TeamAbsenceCreate
 from app.services.team_service import (
     WORKDAY_HOURS,
+    TeamService,
     absent_workdays,
     count_workdays,
     effective_capacity_hours,
@@ -181,3 +188,92 @@ async def test_agent_team_capacity_keeps_a_sprint_breakdown_for_the_total():
     out = await DatabaseTools(_session([planned], [], [FakeMember(id="alice")])).get_team_capacity()
     assert out["total_capacity_hours"] == 15
     assert out["capacity_breakdown"] == {"alice": 15}
+
+
+# --- team time off (#139): a public holiday is N rows, entered once -------------
+
+HOLIDAY = {"starts_on": "2026-12-25", "ends_on": "2026-12-25", "note": "Christmas"}
+
+
+def _team_db(found_ids, added):
+    """Session stand-in for ``create_team_absence``: answers the id query (ids as the str
+    column returns them), records ``add_all`` rows and stamps ``id`` / ``created_at`` on
+    them at ``flush`` as the INSERT would. The query is left on ``db.stmt``."""
+    stmts: list = []
+
+    async def execute(stmt):
+        stmts.append(stmt)
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: found_ids))
+
+    async def flush():
+        for row in added:
+            row.id, row.created_at = uuid4(), datetime(2026, 12, 16, tzinfo=UTC)
+
+    return SimpleNamespace(execute=execute, add_all=added.extend, flush=flush, stmts=stmts)
+
+
+async def test_team_absence_without_ids_covers_every_available_member():
+    added = []
+    db = _team_db(["a", "b", "c"], added)
+    rows = await TeamService(db).create_team_absence(TeamAbsenceCreate.model_validate(HOLIDAY))
+    assert rows == added and [r.member_id for r in rows] == ["a", "b", "c"]
+    assert all(r.starts_on == date(2026, 12, 25) and r.note == "Christmas" for r in rows)
+    assert "is_available" in str(db.stmts[0])  # unavailable members are left out
+
+
+async def test_team_absence_with_ids_inserts_only_those_and_404s_on_an_unknown_one():
+    member, ghost = uuid4(), uuid4()
+    added = []
+    db = _team_db([str(member)], added)  # the column hands ids back as str
+    rows = await TeamService(db).create_team_absence(
+        TeamAbsenceCreate.model_validate({**HOLIDAY, "member_ids": [member]})
+    )
+    assert [r.member_id for r in rows] == [member]
+    db = _team_db([str(member)], added := [])
+    with pytest.raises(HTTPException) as exc:
+        await TeamService(db).create_team_absence(
+            TeamAbsenceCreate.model_validate({**HOLIDAY, "member_ids": [member, ghost]})
+        )
+    assert exc.value.status_code == 404 and added == []
+
+
+def test_team_absence_inherits_the_reversed_date_rule():
+    with pytest.raises(ValueError):
+        TeamAbsenceCreate(starts_on=date(2026, 12, 26), ends_on=date(2026, 12, 25))
+
+
+def _post(body):
+    """POST /api/v1/team/absences through the real middleware stack."""
+    return TestClient(app).post("/api/v1/team/absences", json=body)
+
+
+def test_team_absence_route_answers_201_with_one_row_per_member():
+    ids = [str(uuid4()) for _ in range(3)]
+    app.dependency_overrides[get_db] = lambda: _team_db(ids, [])
+    try:
+        res = _post(HOLIDAY)
+    finally:
+        app.dependency_overrides.clear()
+    assert res.status_code == 201
+    assert [(a["member_id"], a["note"]) for a in res.json()["absences"]] == [(i, "Christmas") for i in ids]
+
+
+def test_team_absence_route_404s_on_an_unknown_member_and_adds_nothing():
+    added = []
+    app.dependency_overrides[get_db] = lambda: _team_db([], added)
+    try:
+        res = _post({**HOLIDAY, "member_ids": [str(uuid4())]})
+    finally:
+        app.dependency_overrides.clear()
+    assert res.status_code == 404 and added == []
+
+
+def test_team_absence_route_refuses_reversed_dates_and_sits_behind_the_passcode():
+    app.dependency_overrides[get_db] = lambda: _team_db([], [])
+    try:
+        assert _post({"starts_on": "2026-12-26", "ends_on": "2026-12-25"}).status_code == 422
+        settings.passcode = "sesame"
+        assert _post(HOLIDAY).status_code == 401
+    finally:
+        settings.passcode = ""
+        app.dependency_overrides.clear()

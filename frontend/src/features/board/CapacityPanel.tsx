@@ -9,8 +9,8 @@ type CapacityPanelProps = {
   sprintId: string | null;
 };
 
-/** Add-time-off form: two native date inputs + optional note, defaults to the sprint window. */
-function TimeOffForm({ memberId, sprint, onDone }: { memberId: string; sprint: Sprint; onDone: () => void }) {
+/** Add-time-off form: two native date inputs + optional note, defaults to the sprint window. `memberId` null = the whole team (#139). */
+function TimeOffForm({ memberId, sprint, onDone }: { memberId: string | null; sprint: Sprint; onDone: () => void }) {
   const create = useCreateAbsence();
   const [startsOn, setStartsOn] = useState(sprint.start_date);
   const [endsOn, setEndsOn] = useState(sprint.end_date);
@@ -30,7 +30,7 @@ function TimeOffForm({ memberId, sprint, onDone }: { memberId: string; sprint: S
       <input type="date" aria-label="Time off end" value={endsOn} onChange={(e) => setEndsOn(e.target.value)} />
       <input
         aria-label="Note (optional)"
-        placeholder="note (optional)"
+        placeholder={memberId ? 'note (optional)' : 'public holiday — note (optional)'}
         maxLength={500}
         value={note}
         onChange={(e) => setNote(e.target.value)}
@@ -52,6 +52,7 @@ export function CapacityPanel({ sprintId }: CapacityPanelProps) {
   const { data: sprints = [] } = useSprints();
   const [addingFor, setAddingFor] = useState<string | null>(null);
   const [listingFor, setListingFor] = useState<string | null>(null);
+  const [teamForm, setTeamForm] = useState(false);
   const del = useDeleteAbsence();
 
   // Capacity is per sprint, so this rail is always scoped to exactly one — the
@@ -100,9 +101,27 @@ export function CapacityPanel({ sprintId }: CapacityPanelProps) {
         {/* Name the sprint: the rail can be scoped to the current sprint while
             the board itself shows all of them, and silent disagreement there is
             how the numbers stopped making sense in the first place. */}
-        {scopedSprint && <span className="capacity-panel-scope">{scopedSprint.name}</span>}
+        {scopedSprint && (
+          <>
+            <span className="capacity-panel-scope">{scopedSprint.name}</span>
+            <button
+              className="capacity-days-off"
+              title="Team time off — one entry posts a dated absence for every available member (a public holiday)"
+              aria-expanded={teamForm}
+              onClick={() => {
+                setTeamForm(!teamForm);
+                setAddingFor(null);
+              }}
+            >
+              📅 Team time off
+            </button>
+          </>
+        )}
       </div>
       <div className="capacity-panel-list">
+        {teamForm && scopedSprint && (
+          <TimeOffForm memberId={null} sprint={scopedSprint} onDone={() => setTeamForm(false)} />
+        )}
         {ordered.map((member) => {
           const assigned = assignedByMember.get(member.id) || 0;
           const daysOff = scopedSprint
@@ -131,6 +150,7 @@ export function CapacityPanel({ sprintId }: CapacityPanelProps) {
                     onClick={() => {
                       setAddingFor(addingFor === member.id ? null : member.id);
                       setListingFor(null);
+                      setTeamForm(false);
                     }}
                   >
                     ＋

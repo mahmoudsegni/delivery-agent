@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import type { AskMessage, AutopilotUpdate, FeatureCreate, SprintCreate, TaskCreate, TaskUpdate } from '../types';
 import {
-  listTasks, createTask, updateTask, syncTasks, listTeamMembers, listAbsences, createAbsence, deleteAbsence, getSprints, createSprint,
+  listTasks, createTask, updateTask, syncTasks, listTeamMembers, listAbsences, createAbsence, createTeamAbsence, deleteAbsence, getSprints, createSprint,
   getFeatures, createFeature, getCodingRepositories, createCodingRepository,
   createProposal, type CreateProposalBody, listProposals,
   getPortfolio, getStreams, getStream, approveProposal, rejectProposal,
@@ -58,8 +58,11 @@ export function useAbsences(from?: string, to?: string) {
 export function useCreateAbsence() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (a: { memberId: string; starts_on: string; ends_on: string; note?: string }) =>
-      createAbsence(a.memberId, a.starts_on, a.ends_on, a.note),
+    // memberId null = the whole team (#139): one row per available member.
+    mutationFn: async (a: { memberId: string | null; starts_on: string; ends_on: string; note?: string }) =>
+      a.memberId
+        ? [await createAbsence(a.memberId, a.starts_on, a.ends_on, a.note)]
+        : createTeamAbsence(a.starts_on, a.ends_on, a.note),
     onSuccess: () => {
       // The rail recomputes bars client-side from this query; team_load rows
       // on the dashboard carry absent_hours too.

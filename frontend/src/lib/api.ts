@@ -129,6 +129,22 @@ export async function createAbsence(
   );
 }
 
+/** Team time off (#139): one dated absence per member — a public holiday entered once. */
+export async function createTeamAbsence(
+  starts_on: string,
+  ends_on: string,
+  note?: string,
+): Promise<MemberAbsence[]> {
+  const data = await json<{ absences: MemberAbsence[] }>(
+    await apiFetch('/api/v1/team/absences', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ starts_on, ends_on, note }),
+    })
+  );
+  return data.absences;
+}
+
 // 204 No Content — no body to parse, so no json() wrapper here.
 export async function deleteAbsence(id: string): Promise<void> {
   const res = await apiFetch(`/api/v1/team/absences/${id}`, { method: 'DELETE' });

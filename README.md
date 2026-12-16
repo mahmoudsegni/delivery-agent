@@ -23,7 +23,9 @@ Telegram.
 
 - **Sprint drafting** — ingests the synced backlog, groups work into coherent
   sprint proposals with rationale, capacity-checked against the team's real
-  availability (`features/proposals`, `features/capacity`)
+  availability (`features/proposals`, `features/capacity`) — dated time off
+  prorates it, and a public holiday is one entry (Team time off on the Capacity
+  rail), one row per member
 - **Async standups over Telegram** — the bot asks, devs answer in chat,
   digests land in the team channel; on days the team does meet, paste the
   call notes and each member confirms the pre-filled draft with ✅;

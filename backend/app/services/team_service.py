@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import team_today
 from app.models.member_absence import MemberAbsence
 from app.models.team import TeamMember
-from app.schemas.team import AbsenceCreate, TeamMemberCreate, TeamMemberUpdate
+from app.schemas.team import AbsenceCreate, TeamAbsenceCreate, TeamMemberCreate, TeamMemberUpdate
 
 # Hours of capacity one absent workday removes. Weekends are not workdays.
 WORKDAY_HOURS = 8
@@ -355,6 +355,34 @@ class TeamService:
         self.db.add(absence)
         await self.db.flush()
         return absence
+
+    async def create_team_absence(self, data: TeamAbsenceCreate) -> list[MemberAbsence]:
+        """One dated absence per member — a public holiday is N rows, entered once.
+
+        ``member_ids`` omitted means every available member. No dedupe against existing
+        rows: ``absent_workdays`` counts an overlapping day once.
+        """
+        if data.member_ids is None:
+            result = await self.db.execute(
+                select(TeamMember.id).where(TeamMember.is_available.is_(True))
+            )
+            member_ids: list[str] | list[UUID] = list(result.scalars().all())
+        else:
+            result = await self.db.execute(
+                select(TeamMember.id).where(TeamMember.id.in_(data.member_ids))
+            )
+            # The id column hands back str; the request carries UUID objects.
+            if set(map(str, result.scalars().all())) != set(map(str, data.member_ids)):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="One or more team members not found",
+                )
+            member_ids = data.member_ids
+        fields = data.model_dump(exclude={"member_ids"})
+        absences = [MemberAbsence(member_id=mid, **fields) for mid in member_ids]
+        self.db.add_all(absences)
+        await self.db.flush()
+        return absences
 
     async def record_time_off(self, member: TeamMember, args: str) -> str:
         """``/off`` from chat for one member: parse, refuse an exact duplicate, record,

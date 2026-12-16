@@ -63,6 +63,15 @@ class AbsenceCreate(BaseModel):
         return self
 
 
+class TeamAbsenceCreate(AbsenceCreate):
+    """One dated absence per member — a public holiday is N rows, entered once.
+
+    ``member_ids`` omitted means every available member. The date rule is inherited.
+    """
+
+    member_ids: list[UUID] | None = None
+
+
 class AbsenceResponse(BaseModel):
     """Schema for an absence response."""
 
