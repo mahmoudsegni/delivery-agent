@@ -80,6 +80,13 @@ if settings.scope_creep_threshold > 0:
         "task": "app.tasks.sprint_tasks.check_scope_creep_task",
         "schedule": 1800.0,
     }
+# Review aging: DM once a day while items sit in review past the threshold
+# (issue #149).
+if settings.review_aging_days > 0:
+    _beat_schedule["review-aging-check"] = {
+        "task": "app.tasks.review_tasks.check_review_aging_task",
+        "schedule": 1800.0,
+    }
 # Periodic pull from the external task provider — only when explicitly enabled
 # (the mock provider would otherwise flood the DB with new tasks each run).
 if settings.task_sync_enabled:
@@ -109,6 +116,7 @@ celery_app = Celery(
         "app.tasks.autopilot_tasks",
         "app.tasks.llm_tasks",
         "app.tasks.sprint_tasks",
+        "app.tasks.review_tasks",
         "app.tasks.heartbeat_tasks",
     ],
 )

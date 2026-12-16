@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     # Sprint-at-risk watchdog: DM when the active sprint's forecast on-time
     # probability drops below this percent (issue #63). 0 = off.
     sprint_risk_threshold: int = 50
+    # Review-aging watchdog: DM once a day while an item sits in review this
+    # many days or more (issue #149). 0 = off.
+    review_aging_days: int = 2
     # Scope creep: % of the active sprint's points added after it started that
     # drafts a scope_cut proposal (once per sprint, issue #92). 0 = off.
     scope_creep_threshold: int = 20
