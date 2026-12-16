@@ -26,6 +26,7 @@ from app.integrations.webex_client import WebexClient, WebexError
 from app.main import app
 from app.models.team import TeamMember
 from app.services.ask_service import ASK_USAGE, RESET_REPLY
+from app.services.standup_service import AnswerResult
 from app.tasks import standup_tasks
 
 SECRET = "spark-sec"
@@ -124,6 +125,8 @@ SKIPPED = "Marked out of today's standup."
 def acts(webex, monkeypatch):
     """On top of ``webex``: the act commands' collaborators as recorders."""
     webex.decided, webex.skipped, webex.dispatched, webex.deleted, webex.closed = [], [], [], [], 0
+    webex.answered, webex.round_closed = [], []
+    webex.answer = AnswerResult(reply=None)
 
     async def _decide(db, text, command, reviewer):
         webex.decided.append((db, text, command, reviewer))
@@ -137,6 +140,10 @@ def acts(webex, monkeypatch):
             webex.skipped.append((member, reason))
             return SKIPPED
 
+        async def record_answer(self, key, text):
+            webex.answered.append((key, text))
+            return webex.answer
+
     async def _delete(key):
         webex.deleted.append(key)
 
@@ -147,6 +154,11 @@ def acts(webex, monkeypatch):
     monkeypatch.setattr(webhooks, "StandupService", FakeStandup)
     monkeypatch.setattr(
         webhooks, "answer_webex_ask", SimpleNamespace(delay=lambda *a: webex.dispatched.append(a))
+    )
+    monkeypatch.setattr(
+        webhooks,
+        "close_standup_round",
+        SimpleNamespace(delay=lambda *a: webex.round_closed.append(a)),
     )
     monkeypatch.setattr(
         webhooks.standup_state, "get_redis", lambda: SimpleNamespace(delete=_delete, aclose=_aclose)
@@ -328,9 +340,60 @@ def test_self_message_is_ignored(webex):
     assert webex.sent == [] and webex.ran == [] and webex.db.stmt is None
 
 
-def test_plain_text_is_ignored(webex):
-    assert _post(webex, msg={"text": "shipped the retry job"}).json() == {"ignored": True}
-    assert webex.sent == [] and webex.ran == []
+def test_plain_text_in_a_group_room_is_ignored(acts):
+    r = _post(acts, msg={"text": "shipped the retry job", "roomType": "group"})
+    assert r.json() == {"ignored": True}
+    assert acts.db.stmt is None and acts.sent == [] and acts.answered == []
+
+
+NEXT_Q = "What are you working on **today**?"
+NO_ROUND = "There's no active standup for you right now. 🙂"
+
+
+def test_dm_answer_records_under_the_stored_email_and_asks_the_next_question(acts):
+    acts.answer = AnswerResult(reply=NEXT_Q, round_id="r1")
+    r = _post(
+        acts,
+        msg={"text": "Shipped the retry job", "roomType": "direct", "personEmail": "Sarah@Northwind.dev"},
+    )
+    assert r.status_code == 200 and r.json() == {"status": "handled"}
+    assert acts.answered == [(SARAH, "Shipped the retry job")]
+    assert acts.sent == [(ROOM, NEXT_Q)] and acts.round_closed == []
+
+
+def test_last_answer_closes_the_round(acts):
+    acts.answer = AnswerResult(
+        reply="✅ Thanks, your standup is recorded!", round_id="r1", round_complete=True
+    )
+    _post(acts, msg={"text": "Done", "roomType": "direct"})
+    assert acts.sent == [(ROOM, acts.answer.reply)] and acts.round_closed == [("r1",)]
+
+
+def test_dm_without_an_active_standup_gets_the_no_standup_line(acts):
+    acts.answer = AnswerResult(reply=NO_ROUND)
+    r = _post(acts, msg={"text": "Shipped the retry job", "roomType": "direct"})
+    assert r.json() == {"status": "handled"}
+    assert acts.sent == [(ROOM, NO_ROUND)] and acts.round_closed == []
+
+
+def test_dm_answer_with_no_reply_sends_nothing(acts):
+    r = _post(acts, msg={"text": "  Shipped the retry job  ", "roomType": "direct"})
+    assert r.json() == {"status": "handled"}
+    assert acts.answered == [(SARAH, "Shipped the retry job")]
+    assert acts.sent == [] and acts.round_closed == []
+
+
+def test_dm_from_an_unknown_email_gets_the_team_page_hint(acts):
+    acts.db.member = None
+    r = _post(acts, msg={"text": "Shipped the retry job", "roomType": "direct"})
+    assert r.json() == {"status": "unknown_member"}
+    assert acts.sent == [(ROOM, TEAM_PAGE_HINT)] and acts.answered == []
+
+
+def test_an_empty_dm_is_ignored(acts):
+    r = _post(acts, msg={"text": "   ", "roomType": "direct"})
+    assert r.json() == {"ignored": True}
+    assert acts.db.stmt is None and acts.sent == [] and acts.answered == []
 
 
 def test_other_events_are_ignored_before_any_fetch(webex):

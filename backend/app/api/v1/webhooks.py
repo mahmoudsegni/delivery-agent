@@ -150,7 +150,8 @@ async def azure_devops_webhook(request: Request) -> dict[str, str]:
 
 @router.post("/webex")
 async def webex_webhook(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
-    """Signed Webex ``messages.created`` → answer a command in that room (#112, #134).
+    """Signed Webex ``messages.created`` → answer a command in that room (#112, #134),
+    or record a DM's plain text as the standup answer (#119's Slack rule).
 
     Identity is the sender's email, matched case-insensitively against
     ``TeamMember.email`` — no linking flow. Everything runs inline: Webex wants
@@ -173,7 +174,10 @@ async def webex_webhook(request: Request, db: AsyncSession = Depends(get_db)) ->
     if email == settings.webex_bot_email:  # our own reply re-fires this webhook
         return {"ignored": True}
     text = msg["text"].strip()
-    if not text.startswith("/"):
+    is_command = text.startswith("/")
+    # Commands are heard in any room; plain text is a standup answer only in the DM the
+    # question was asked in — the bot hears every group message, and chatter is not an answer.
+    if not text or not (is_command or msg.get("roomType") == "direct"):
         return {"ignored": True}
     member = (
         await db.execute(select(TeamMember).where(func.lower(TeamMember.email) == email.lower()))
@@ -181,6 +185,13 @@ async def webex_webhook(request: Request, db: AsyncSession = Depends(get_db)) ->
     if member is None:
         await client.send_to_room(msg["roomId"], _TEAM_PAGE_HINT)
         return {"status": "unknown_member"}
+    if not is_command:
+        result = await StandupService(db).record_answer(member.email, text)
+        if result.reply:
+            await client.send_to_room(msg["roomId"], result.reply)
+        if result.round_complete and result.round_id:
+            close_standup_round.delay(result.round_id)
+        return {"status": "handled"}
     await client.send_to_room(msg["roomId"], await _webex_command(db, member, msg["roomId"], text))
     return {"status": "handled"}
 
