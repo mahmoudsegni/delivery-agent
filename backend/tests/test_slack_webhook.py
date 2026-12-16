@@ -29,6 +29,7 @@ from app.models.team import TeamMember
 from app.services.ask_service import ASK_USAGE, RESET_REPLY
 from app.services.brief_service import BriefService
 from app.services.standup_service import AnswerResult, StandupService
+from app.services.team_service import TeamService
 
 SECRET, SARAH, HOOK = "slack-sec", "sarah@northwind.dev", "https://hooks.slack.com/actions/A1/2/xyz"
 TEAM_PAGE_HINT = "No team member with that email — add it on the Team page."
@@ -385,7 +386,7 @@ def test_help_lists_only_what_slack_answers(slack):  # the real run_command
         assert any(line.startswith(f"{read} ") for line in lines), read
     for telegram_only in ("/start", "/approve", "/reject"):  # linking and typed decisions
         assert not any(line.startswith(telegram_only) for line in lines), telegram_only
-    for twin in ("/skip", "/ask", "/reset"):  # the Slack twins, sequel to #125
+    for twin in ("/skip", "/off", "/ask", "/reset"):  # the Slack twins, sequel to #125
         assert any(line.startswith(twin) for line in lines), twin
     assert lines[-1] == "Anything else (plain text) is your standup answer."  # true in a DM (#119)
 
@@ -440,6 +441,23 @@ def test_skip_marks_the_caller_out_by_member(slack, monkeypatch):
     assert _command(command="/skip", text="out sick").json() == expected
     assert _command(command="/da", text="skip").json() == expected  # one command fronting it all
     assert slack.skips == [(slack.db.member, "out sick"), (slack.db.member, "")]  # bare = default reason
+
+
+OFF_LINE = "🗓️ Time off recorded: Thu 17 Dec — sick."
+
+
+def test_off_records_the_callers_time_off(slack, monkeypatch):
+    offs = []
+
+    async def _off(self, member, args):
+        offs.append((member, args))
+        return OFF_LINE
+
+    monkeypatch.setattr(TeamService, "record_time_off", _off)
+    expected = {"response_type": "ephemeral", "text": OFF_LINE}
+    assert _command(command="/off", text="tomorrow sick").json() == expected
+    assert _command(command="/da", text="off tomorrow sick").json() == expected  # the fronting form
+    assert offs == [(slack.db.member, "tomorrow sick")] * 2
 
 
 def test_ask_is_answered_off_the_request(slack):

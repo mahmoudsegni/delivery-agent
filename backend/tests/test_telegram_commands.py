@@ -29,6 +29,7 @@ from app.services.brief_service import BriefService
 from app.services.proposal_executor import apply_decision
 from app.services.sprint_service import SprintNotFoundError
 from app.services.standup_service import AnswerResult, StandupService
+from app.services.team_service import TeamService
 from app.models.team import TeamMember
 from app.models.task import Task
 
@@ -502,6 +503,34 @@ async def test_skip_bare_command(monkeypatch):
 
 async def test_skip_unlinked_chat(monkeypatch):
     client, calls = await _run_skip(monkeypatch, "/skip pto", member=False)
+    assert not calls
+    assert "/start <code>" in client.sent[0][1]
+
+
+OFF_LINE = "🗓️ Time off recorded: Thu 17 Dec — sick."
+
+
+async def _run_off(monkeypatch, text, *, member=True):
+    calls = []
+
+    async def _off(self, member, args):
+        calls.append((member, args))
+        return OFF_LINE
+
+    monkeypatch.setattr(TeamService, "record_time_off", _off)
+    client, _ = await _run(monkeypatch, text, member=member)
+    return client, calls
+
+
+async def test_off_hands_the_member_and_the_rest_of_the_line_over(monkeypatch):
+    client, calls = await _run_off(monkeypatch, "/off tomorrow sick")
+    [(member, args)] = calls
+    assert (member.name, member.email, args) == ("Sarah Chen", "sarah@northwind.dev", "tomorrow sick")
+    assert client.sent == [("42", OFF_LINE)]
+
+
+async def test_off_unlinked_chat(monkeypatch):
+    client, calls = await _run_off(monkeypatch, "/off tomorrow sick", member=False)
     assert not calls
     assert "/start <code>" in client.sent[0][1]
 

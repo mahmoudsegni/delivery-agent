@@ -9,6 +9,7 @@ Responsibilities:
   -> the read commands in ``commands.py`` (linked chats only).
 - ``/approve <id> [reason]`` / ``/reject <id> <reason>`` -> decide one of those from chat (linked chats only).
 - ``/skip [reason]`` -> mark yourself out of the open standup round (no nudges, not missing).
+- ``/off <from> [<to>] [note]`` -> record your own time off (today | tomorrow | YYYY-MM-DD).
 - ``/ask <question>`` / ``/reset`` -> free-text Q&A over the live snapshot (linked chats only).
 - ``/help``          -> list commands.
 - plain text          -> answer to the current standup question.
@@ -34,6 +35,7 @@ from app.models.proposal import Proposal
 from app.services.ask_service import ASK_FAILED, ASK_USAGE, RESET_REPLY, AskService
 from app.services.proposal_executor import apply_decision
 from app.services.standup_service import StandupService
+from app.services.team_service import TeamService
 from app.tasks.db import create_task_session
 from app.ws.publisher import publish_event
 
@@ -146,6 +148,14 @@ async def handle_update(update: dict, client: TelegramClient) -> None:
                     parts = text.split(maxsplit=1)
                     reason = parts[1].strip() if len(parts) > 1 else ""
                     reply = await service.mark_skipped(chat_id, reason)
+            elif command == "/off":
+                member = await service.member_for_chat(chat_id)
+                if member is None:
+                    reply = _LINK_HINT
+                else:
+                    reply = await TeamService(session).record_time_off(
+                        member, text.partition(" ")[2]
+                    )
             elif command == "/ask":
                 if await service.member_for_chat(chat_id) is None:
                     reply = _LINK_HINT

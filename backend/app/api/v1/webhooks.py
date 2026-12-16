@@ -35,6 +35,7 @@ from app.models.team import TeamMember
 from app.services.ask_service import ASK_USAGE, RESET_REPLY
 from app.services.brief_service import BriefService
 from app.services.standup_service import StandupService
+from app.services.team_service import TeamService
 from app.tasks.standup_tasks import answer_slack_ask, answer_webex_ask, close_standup_round
 from app.tasks.tfs_tasks import sync_tfs_tasks
 
@@ -223,6 +224,8 @@ async def _webex_command(db: AsyncSession, member: TeamMember, room_id: str, tex
         return await decide_from_chat(db, text, command, member.name)
     if command == "/skip":
         return await StandupService(db).mark_member_skipped(member, rest)
+    if command == "/off":
+        return await TeamService(db).record_time_off(member, rest)
     if command == "/ask":
         if not rest:
             return ASK_USAGE
@@ -243,7 +246,7 @@ async def _webex_command(db: AsyncSession, member: TeamMember, room_id: str, tex
 _SLACK_MAX_SKEW = 300  # seconds between Slack's timestamp header and now (its own replay advice)
 _SLACK_NOT_LIVE = "Delivery Agent is not live on Slack yet — set SLACK_LIVE=true."
 _SLACK_RECEIPT_FOOTER = "_Run /decisions again for the rest of the queue._"
-_SLACK_KNOWN = READ_COMMANDS | {"/help", "/skip", "/ask", "/reset"}
+_SLACK_KNOWN = READ_COMMANDS | {"/help", "/skip", "/off", "/ask", "/reset"}
 # What Slack does not answer: linking, and typed approvals — the buttons decide (#120).
 _TELEGRAM_ONLY = ("/start", "/approve", "/reject")
 _SLACK_HELP = "\n".join(
@@ -330,7 +333,7 @@ async def _member_for_slack_user(
 async def _slack_command(db: AsyncSession, form: dict[str, list[str]]) -> dict[str, Any]:
     """A slash command answers ephemeral (only the caller sees it): ``/decisions`` with its
     buttons, the Slack help, a read through the shared ``run_command`` (#125), ``/skip``,
-    ``/reset`` — and ``/ask``, whose answer the worker posts a moment later."""
+    ``/off``, ``/reset`` — and ``/ask``, whose answer the worker posts a moment later."""
     if form.get("ssl_check"):  # Slack's certificate probe: confirm receipt, nothing else
         return {}
     client = SlackClient(settings.slack_bot_token)
@@ -343,6 +346,8 @@ async def _slack_command(db: AsyncSession, form: dict[str, list[str]]) -> dict[s
         return {"response_type": "ephemeral", "text": text, "blocks": blocks}
     if command == "/skip":
         reply = await StandupService(db).mark_member_skipped(member, rest)
+    elif command == "/off":
+        reply = await TeamService(db).record_time_off(member, rest)
     elif command == "/ask":
         if not rest:
             return {"response_type": "ephemeral", "text": ASK_USAGE}

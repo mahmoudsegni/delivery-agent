@@ -4,8 +4,8 @@
 its own identity gate (Telegram: the chat is linked via ``/start``; Webex and
 Slack: the sender's email) and calls this only once the caller is known. Mutating
 and conversational commands (``/start``, ``/approve``, ``/reject``) stay in
-``telegram_bot.py`` — on Slack the buttons decide and ``/skip``, ``/ask`` and
-``/reset`` have twins in the webhook; on Webex the webhook answers every command
+``telegram_bot.py`` — on Slack the buttons decide and ``/skip``, ``/off``, ``/ask``
+and ``/reset`` have twins in the webhook; on Webex the webhook answers every command
 but ``/start`` (#134).
 """
 
@@ -47,6 +47,7 @@ _HELP_TEXT = (
     "/approve <id> [reason] — approve a pending proposal (ids come from /decisions)\n"
     "/reject <id> <reason> — reject a pending proposal\n"
     "/skip <reason> — mark yourself out of today's standup\n"
+    "/off <from> [<to>] [note] — your time off (today | tomorrow | YYYY-MM-DD); capacity, standups and the brief read it\n"
     "/ask <question> — free-text Q&A over the live snapshot (remembers the last few turns)\n"
     "/reset — clear /ask conversation memory\n"
     "Anything else (plain text) is your standup answer."

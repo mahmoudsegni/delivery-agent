@@ -119,12 +119,14 @@ def _post(box, *, msg=None, secret=SECRET, sign=True, **event_over):
 
 DECIDED = "✅ Approved #a1b2c3d4 — Ship the retry job"
 SKIPPED = "Marked out of today's standup."
+OFF_LINE = "🗓️ Time off recorded: Thu 17 Dec — sick."
 
 
 @pytest.fixture()
 def acts(webex, monkeypatch):
     """On top of ``webex``: the act commands' collaborators as recorders."""
-    webex.decided, webex.skipped, webex.dispatched, webex.deleted, webex.closed = [], [], [], [], 0
+    webex.decided, webex.skipped, webex.offs, webex.dispatched, webex.deleted = [], [], [], [], []
+    webex.closed = 0
     webex.answered, webex.round_closed = [], []
     webex.answer = AnswerResult(reply=None)
 
@@ -144,6 +146,14 @@ def acts(webex, monkeypatch):
             webex.answered.append((key, text))
             return webex.answer
 
+    class FakeTeam:
+        def __init__(self, db):
+            pass
+
+        async def record_time_off(self, member, args):
+            webex.offs.append((member, args))
+            return OFF_LINE
+
     async def _delete(key):
         webex.deleted.append(key)
 
@@ -152,6 +162,7 @@ def acts(webex, monkeypatch):
 
     monkeypatch.setattr(webhooks, "decide_from_chat", _decide)
     monkeypatch.setattr(webhooks, "StandupService", FakeStandup)
+    monkeypatch.setattr(webhooks, "TeamService", FakeTeam)
     monkeypatch.setattr(
         webhooks, "answer_webex_ask", SimpleNamespace(delay=lambda *a: webex.dispatched.append(a))
     )
@@ -185,7 +196,7 @@ def test_help_is_the_real_help_minus_start(webex):
         line for line in commands._HELP_TEXT.splitlines() if not line.startswith("/start")
     )
     assert "/start" not in reply
-    for kept in ("/approve", "/reject", "/skip", "/ask", "/reset", "/decisions"):
+    for kept in ("/approve", "/reject", "/skip", "/off", "/ask", "/reset", "/decisions"):
         assert any(line.startswith(kept) for line in reply.splitlines()), kept
     assert webex.ran == []  # answered before the read runner
 
@@ -218,6 +229,12 @@ def test_skip_marks_the_caller_out(acts):
     assert acts.sent == [(ROOM, SKIPPED), (ROOM, SKIPPED)]
 
 
+def test_off_records_the_callers_time_off(acts):
+    assert _post(acts, msg={"text": "/off tomorrow sick"}).json() == {"status": "handled"}
+    assert acts.offs == [(acts.db.member, "tomorrow sick")]
+    assert acts.sent == [(ROOM, OFF_LINE)] and acts.ran == []  # never the read runner
+
+
 def test_ask_without_a_question_is_the_usage_line(acts):
     _post(acts, msg={"text": "/ask"})
     assert acts.sent == [(ROOM, ASK_USAGE)] and acts.dispatched == []
@@ -237,10 +254,11 @@ def test_reset_clears_the_ask_memory_under_the_email(acts):
 
 def test_an_unknown_email_acts_on_nothing(acts):
     acts.db.member = None
-    for text in ("/approve #a1b2c3d4", "/skip", "/ask q", "/reset"):
+    for text in ("/approve #a1b2c3d4", "/skip", "/off tomorrow", "/ask q", "/reset"):
         assert _post(acts, msg={"text": text}).json() == {"status": "unknown_member"}
-    assert acts.sent == [(ROOM, TEAM_PAGE_HINT)] * 4  # the identity gate sits above the dispatch
-    assert acts.decided == acts.skipped == acts.dispatched == acts.deleted == [] and acts.closed == 0
+    assert acts.sent == [(ROOM, TEAM_PAGE_HINT)] * 5  # the identity gate sits above the dispatch
+    assert acts.decided == acts.skipped == acts.offs == acts.dispatched == acts.deleted == []
+    assert acts.closed == 0
 
 
 # --- the Webex /ask task: the Slack body (test_slack_ask) with the room and the email

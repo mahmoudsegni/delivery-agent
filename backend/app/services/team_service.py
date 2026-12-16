@@ -1,5 +1,6 @@
 """Team management service layer."""
 
+import re
 from datetime import date, timedelta
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import team_today
 from app.models.member_absence import MemberAbsence
 from app.models.team import TeamMember
 from app.schemas.team import AbsenceCreate, TeamMemberCreate, TeamMemberUpdate
@@ -50,6 +52,50 @@ def effective_capacity_hours(member: TeamMember, sprint, absences) -> int:
         absences, getattr(sprint, "start_date", None), getattr(sprint, "end_date", None)
     )
     return max(0, (member.capacity_hours_per_sprint or 0) - WORKDAY_HOURS * absent)
+
+
+OFF_USAGE = "/off <from> [<to>] [note] — a date is today, tomorrow or YYYY-MM-DD, e.g. /off tomorrow sick"
+_OFF_DATE_WORD = re.compile(r"today|tomorrow|\d{4}-\d{2}-\d{2}", re.I)
+
+
+def _off_date(word: str, today: date) -> date:
+    lowered = word.lower()
+    if lowered == "today":
+        return today
+    if lowered == "tomorrow":
+        return today + timedelta(days=1)
+    try:
+        return date.fromisoformat(lowered)
+    except ValueError:
+        raise ValueError(f"'{word}' is not a date. {OFF_USAGE}") from None
+
+
+def parse_off_args(args: str, today: date) -> tuple[date, date, str]:
+    """``/off``'s arguments — ``<from> [<to>] [note]`` — against the team's day.
+
+    Raises ``ValueError`` whose message is the reply (usage, a word that is not
+    a date, a start in the past, an end before the start).
+    """
+    words = args.split(maxsplit=2)
+    if not words:
+        raise ValueError(OFF_USAGE)
+    starts = _off_date(words[0], today)
+    if starts < today:
+        raise ValueError(f"{starts.isoformat()} is in the past. {OFF_USAGE}")
+    ends, note = starts, ""
+    if len(words) > 1 and _OFF_DATE_WORD.fullmatch(words[1]):
+        ends = _off_date(words[1], today)
+        note = words[2] if len(words) > 2 else ""
+    elif len(words) > 1:
+        note = f"{words[1]} {words[2]}" if len(words) > 2 else words[1]
+    if ends < starts:
+        raise ValueError(f"The end date is before {starts.isoformat()}. {OFF_USAGE}")
+    return starts, ends, note.strip()
+
+
+def _off_span(starts: date, ends: date) -> str:
+    fmt = "%a %d %b"
+    return starts.strftime(fmt) if starts == ends else f"{starts.strftime(fmt)} – {ends.strftime(fmt)}"
 
 
 async def sprint_absences(
@@ -309,6 +355,37 @@ class TeamService:
         self.db.add(absence)
         await self.db.flush()
         return absence
+
+    async def record_time_off(self, member: TeamMember, args: str) -> str:
+        """``/off`` from chat for one member: parse, refuse an exact duplicate, record,
+        and when today is inside the range mark the open standup round skipped too —
+        otherwise the 09:15 nudge still asks someone who just said they are out."""
+        today = team_today()
+        try:
+            starts, ends, note = parse_off_args(args, today)
+        except ValueError as exc:
+            return str(exc)
+        member_id = UUID(member.id)  # the column type hands ids back as str; the service speaks UUID
+        for row in await self.list_absences(member_id=member_id, from_on=starts, to_on=ends):
+            if row.starts_on == starts and row.ends_on == ends:
+                return f"🗓️ Already on record: {_off_span(starts, ends)}."
+        await self.create_absence(
+            member_id, AbsenceCreate(starts_on=starts, ends_on=ends, note=note or None)
+        )
+        await self.db.commit()  # the bot's task session commits nowhere else (mark_member_skipped's habit)
+        reply = (
+            f"🗓️ Time off recorded: {_off_span(starts, ends)}{f' — {note}' if note else ''}. "
+            "Capacity, standup prompts and the morning brief read it."
+        )
+        if starts <= today <= ends:
+            # Inside the function: app.services.__init__ is eager (see DatabaseTools.get_team_capacity).
+            from app.services.standup_service import StandupService
+
+            if not (await StandupService(self.db).mark_member_skipped(member, note or "time off")).startswith(
+                "No open standup"
+            ):
+                reply += " Today's standup: skipped, no nudge."
+        return reply
 
     async def delete_absence(self, absence_id: UUID) -> None:
         """Delete an absence.
