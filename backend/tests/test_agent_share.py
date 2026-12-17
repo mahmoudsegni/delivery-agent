@@ -4,6 +4,8 @@ No network, no DB: ``_sprint_stats`` runs against a session that captures the
 statement, and the compiled SQL is what gets pinned — the EXISTS subquery is
 the whole feature (``autopilot_state`` would also count a run that failed).
 The second case pins the share's null contract through ``sprint_dashboard``.
+The last two pin ``_agent_deliveries`` — the rows behind the share: the join
+and its three conjuncts, and the row mapping.
 """
 
 from datetime import date
@@ -13,17 +15,20 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.dialects import postgresql
 
+from app.schemas.dashboard import AgentDelivery
 from app.services.confidence_service import ConfidenceService
 from app.services.dashboard_service import DashboardService
 
 
 class _CaptureSession:
-    def __init__(self, row):
+    def __init__(self, row, deliveries=()):
         self._row = row
+        self._deliveries = list(deliveries)
 
     async def execute(self, stmt):
         self.statement = stmt
-        return SimpleNamespace(one=lambda: self._row)
+        # one() for the stats query, all() for the deliveries query
+        return SimpleNamespace(one=lambda: self._row, all=lambda: self._deliveries)
 
 
 def _row(total, done, agent_done):
@@ -84,3 +89,50 @@ async def test_share_is_null_until_anything_is_done(monkeypatch, done, agent_don
     assert dash is not None
     assert dash.agent_completed_tasks == agent_done
     assert dash.agent_share == share
+    assert dash.agent_deliveries == []
+
+
+async def test_agent_deliveries_are_the_done_items_a_merged_run_delivered():
+    session = _CaptureSession(_row(0, 0, 0))
+    rows = await DashboardService(session)._agent_deliveries("sprint-1")
+    assert rows == []
+    sql = " ".join(
+        str(
+            session.statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        ).split()
+    )
+    # The tile's predicate, as rows: done, in this sprint, through a merged run.
+    # (The sprint id is a uuid column: literal_binds renders it without hyphens,
+    # so the literal itself is not pinned — the conjunct is.)
+    assert "JOIN agent_runs ON agent_runs.task_id = tasks.id" in sql
+    assert "WHERE tasks.sprint_id = " in sql
+    assert "AND tasks.status = 'done' AND agent_runs.status = 'merged' ORDER BY" in sql
+    assert "ORDER BY agent_runs.created_at DESC, tasks.title" in sql
+
+
+async def test_agent_deliveries_map_a_row():
+    row = SimpleNamespace(
+        _mapping={
+            "task_id": "t1",
+            "title": "Saved addresses",
+            "external_id": "4113",
+            "run_id": "r1",
+            "pr_url": "https://x/pr/1",
+            "cost_estimate": 0.4,
+        }
+    )
+    rows = await DashboardService(_CaptureSession(_row(0, 0, 0), [row]))._agent_deliveries(
+        "sprint-1"
+    )
+    assert rows == [
+        AgentDelivery(
+            task_id="t1",
+            title="Saved addresses",
+            external_id="4113",
+            run_id="r1",
+            pr_url="https://x/pr/1",
+            cost_estimate=0.4,
+        )
+    ]

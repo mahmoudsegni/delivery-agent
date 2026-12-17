@@ -5,7 +5,7 @@ import {
 } from '../../hooks/useApi';
 import { DRAFT_BUTTONS, draftAvailability } from '../../lib/draftActions';
 import { errMsg } from '../../lib/helpers';
-import { BarChart, Legend, LineChart, Meter, HBars, shortDate } from '../../ui/charts';
+import { BarChart, Legend, LineChart, Meter, HBars, shortDate, money } from '../../ui/charts';
 import { withProjection } from '../../lib/burndownGuides';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -461,6 +461,34 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
                     <td className="num">
                       <Badge tone={t.days_idle > 10 ? 'danger' : 'orange'}>{t.days_idle}</Badge>
                     </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {dash.agent_deliveries.length > 0 && (
+          <div className="command-card" style={{ marginTop: 16 }}>
+            <div className="command-card-title">Delivered by the agent</div>
+            <p className="card-sub">
+              Done items this tool’s own run merged — the rows behind “Agent share”. Work a person
+              closed is not listed, and neither is Cursor/Copilot work on a laptop.
+            </p>
+            <table className="dash-table">
+              <thead>
+                <tr><th>Item</th><th>Run</th><th className="num">Model spend</th></tr>
+              </thead>
+              <tbody>
+                {dash.agent_deliveries.map((d) => (
+                  <tr key={d.run_id}>
+                    <td>
+                      <span className="item-id">#{d.external_id ?? d.task_id.slice(0, 8)}</span>{' '}
+                      {d.title}
+                      {d.pr_url && <> · <a href={d.pr_url} target="_blank" rel="noreferrer">PR ↗</a></>}
+                    </td>
+                    <td className="muted">{d.run_id.slice(0, 8)}</td>
+                    <td className="num">{d.cost_estimate > 0 ? money(d.cost_estimate) : '—'}</td>
                   </tr>
                 ))}
               </tbody>

@@ -608,6 +608,16 @@ export interface TeamLoadRow {
   stale: number;
 }
 
+/** A done item the agent's own run merged (the Agent share tile's rows). */
+export interface AgentDelivery {
+  task_id: string;
+  title: string;
+  external_id: string | null;
+  run_id: string;
+  pr_url: string | null;
+  cost_estimate: number;
+}
+
 export interface SprintDashboard {
   sprint_id: string;
   name: string;
@@ -628,6 +638,8 @@ export interface SprintDashboard {
   /** Done items whose agent run merged; share of done, null until anything is done. */
   agent_completed_tasks: number;
   agent_share: number | null;
+  /** The rows behind the share: done items the agent's own run merged, newest run first. */
+  agent_deliveries: AgentDelivery[];
   days_remaining: number | null;
   velocity: number | null;
   confidence: number | null;

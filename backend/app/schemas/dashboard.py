@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from app.schemas.portfolio import ConfidenceFactors
 
 __all__ = [
+    "AgentDelivery",
     "AgingItem",
     "ConfidenceFactors",
     "CostByStream",
@@ -97,6 +98,17 @@ class TeamLoadRow(BaseModel):
     stale: int
 
 
+class AgentDelivery(BaseModel):
+    """A done item the agent's own run merged — what the Agent share tile counts."""
+
+    task_id: str
+    title: str
+    external_id: str | None = None
+    run_id: str
+    pr_url: str | None = None
+    cost_estimate: float = 0.0
+
+
 class SprintDashboard(BaseModel):
     """Everything the PM sprint view needs, in one round trip."""
 
@@ -121,6 +133,7 @@ class SprintDashboard(BaseModel):
     # This tool's agent only — Cursor/Copilot use on laptops is invisible here.
     agent_completed_tasks: int
     agent_share: float | None            # None until anything is done
+    agent_deliveries: list[AgentDelivery]  # the rows behind that share, newest run first
     days_remaining: int | None = None
 
     velocity: int | None = None          # None until the sprint completes

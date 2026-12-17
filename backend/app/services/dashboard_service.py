@@ -34,6 +34,7 @@ from app.models.task import Task
 from app.models.task_status_event import TaskStatusEvent
 from app.models.team import TeamMember
 from app.schemas.dashboard import (
+    AgentDelivery,
     AgingItem,
     ConfidenceFactors,
     CostByStream,
@@ -245,6 +246,7 @@ class DashboardService:
 
         stats = await self._sprint_stats(sprint.id)
         stale = await self._stale_tasks(sprint.id)
+        deliveries = await self._agent_deliveries(sprint.id)
         team_load = await self.team_load(sprint.id)
         # Takes the Sprint object, not its id.
         conf = await self._confidence.get_sprint_confidence(sprint)
@@ -316,6 +318,7 @@ class DashboardService:
             progress_percentage=completion,
             agent_completed_tasks=agent_done,
             agent_share=agent_share,
+            agent_deliveries=deliveries,
             days_remaining=days_remaining,
             velocity=sprint.velocity,
             confidence=conf.get("confidence_value") if conf else None,
@@ -362,6 +365,33 @@ class DashboardService:
             "total_points": int(row.total_points or 0),
             "done_points": int(row.done_points or 0),
         }
+
+    async def _agent_deliveries(self, sprint_id: str) -> list[AgentDelivery]:
+        """The done items a merged run delivered — the rows behind ``agent_share``.
+
+        Same predicate as the tile's count (done AND a run of theirs that merged),
+        newest run first. One row per task: ``AgentRun.task_id`` is unique.
+        """
+        rows = (
+            await self.db.execute(
+                select(
+                    Task.id.label("task_id"),
+                    Task.title,
+                    Task.external_id,
+                    AgentRun.id.label("run_id"),
+                    AgentRun.pr_url,
+                    AgentRun.cost_estimate,
+                )
+                .join(AgentRun, AgentRun.task_id == Task.id)
+                .where(
+                    Task.sprint_id == sprint_id,
+                    Task.status == "done",
+                    AgentRun.status == "merged",
+                )
+                .order_by(AgentRun.created_at.desc(), Task.title)
+            )
+        ).all()
+        return [AgentDelivery(**r._mapping) for r in rows]
 
     async def _stale_tasks(self, sprint_id: str) -> list[StaleTask]:
         """In-progress items with no change for STALE_DAYS.
