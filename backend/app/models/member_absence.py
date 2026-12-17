@@ -11,8 +11,9 @@ from app.models.base import Base, BaseMixin
 class MemberAbsence(Base, BaseMixin):
     """A dated absence (inclusive range) that prorates a member's sprint capacity.
 
-    Planning math only — standup rounds and the binary ``is_available`` flag are
-    unaffected; see the TeamMember docstring.
+    Also leaves the member out of a standup round on the days it covers
+    (``StandupService.members_to_prompt``: no question, no nudge). The binary
+    ``is_available`` flag is a separate, manual switch; see TeamMember.
     """
 
     __tablename__ = "member_absences"

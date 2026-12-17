@@ -23,6 +23,7 @@ from app.models.task import Task
 from app.models.team import TeamMember
 from app.services.groq_client import extract_json, groq_chat, groq_json
 from app.services.task_service import TaskService
+from app.services.team_service import TeamService
 
 logger = logging.getLogger(__name__)
 
@@ -143,21 +144,31 @@ class StandupService:
     # Membership
     # ------------------------------------------------------------------
     async def members_to_prompt(self) -> list[TeamMember]:
-        """Available members.
+        """Available members who are not out today.
 
         Webex addresses people by email and ``TeamMember.email`` is NOT NULL, so
         there is no linking step to gate on — every available member is prompted.
         Members without a Webex account surface as a skipped DM (see
         ``standup_tasks._send_question``) rather than being filtered here.
+        A dated absence covering the team's day does filter: the lead already
+        said this person is out, so there is no question to answer and no nudge
+        to send. Runs before the "nobody had work: ask everyone" fallback so
+        that fallback cannot bring them back.
         """
         result = await self.db.execute(
             select(TeamMember).where(TeamMember.is_available.is_(True))
         )
         available = list(result.scalars().all())
 
+        today = team_today()
+        away = {
+            a.member_id
+            for a in await TeamService(self.db).list_absences(from_on=today, to_on=today)
+        }
+        available = [m for m in available if m.id not in away]
+
         # The sync imports everyone who ever touched a work item. Only ask the
         # people who actually had work in the last three sprints.
-        today = datetime.now(timezone.utc).date()
         recent = (
             await self.db.execute(
                 select(Sprint.id)
