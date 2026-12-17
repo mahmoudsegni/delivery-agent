@@ -625,6 +625,9 @@ export interface SprintDashboard {
   total_story_points: number;
   completed_story_points: number;
   progress_percentage: number;
+  /** Done items whose agent run merged; share of done, null until anything is done. */
+  agent_completed_tasks: number;
+  agent_share: number | null;
   days_remaining: number | null;
   velocity: number | null;
   confidence: number | null;

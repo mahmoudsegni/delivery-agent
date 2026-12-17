@@ -378,17 +378,21 @@ async def seed(if_empty: bool = False) -> None:
         ]
         session.add_all(project_proposals + escalations)
 
-        # Demo coding-agent runs: a living workforce — two merged (hours
+        # Demo coding-agent runs: a living workforce — four merged (hours
         # saved > 0), one in flight, two PRs awaiting review.
         await session.flush()  # populate task ids
         redis_task = task_by_ext[4118]
         elastic_task = task_by_ext[4119]
         refactor_task = task_by_ext[4108]
         cdn_task = task_by_ext[4111]
+        saved_task = task_by_ext[4113]
+        hold_task = task_by_ext[4117]
         redis_task.status = "done"
         redis_task.estimated_hours = 10
         elastic_task.status = "done"
         elastic_task.estimated_hours = 14
+        saved_task.estimated_hours = 6
+        hold_task.estimated_hours = 4
         refactor_task.status = "in_progress"
         now = datetime.now(timezone.utc)
         demo_runs = [
@@ -412,6 +416,30 @@ async def seed(if_empty: bool = False) -> None:
                 cost_estimate=1.8,
                 repository="platform-lib",
                 created_at=now - timedelta(days=5),
+                updated_at=now - timedelta(days=2),
+            ),
+            # Storefront too, so the sprint the dashboard opens on has an agent
+            # share (issue #140) — 2 of its 8 done items.
+            AgentRun(
+                task_id=saved_task.id,
+                status="merged",
+                branch_name="feature/saved-addresses-picker",
+                pr_id="476",
+                pr_url="https://dev.azure.com/contoso/storefront/_git/services/pullrequest/476",
+                cost_estimate=0.7,
+                repository="storefront-services",
+                created_at=now - timedelta(days=8),
+                updated_at=now - timedelta(days=7),
+            ),
+            AgentRun(
+                task_id=hold_task.id,
+                status="merged",
+                branch_name="feature/hold-status-flag",
+                pr_id="479",
+                pr_url="https://dev.azure.com/contoso/storefront/_git/services/pullrequest/479",
+                cost_estimate=0.5,
+                repository="storefront-services",
+                created_at=now - timedelta(days=3),
                 updated_at=now - timedelta(days=2),
             ),
             AgentRun(

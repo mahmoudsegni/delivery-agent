@@ -246,6 +246,15 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
             value={dash.velocity}
             foot="set when the sprint completes"
           />
+          <Kpi
+            label="Agent share"
+            value={dash.agent_share == null ? null : `${Math.round(dash.agent_share)}%`}
+            foot={
+              dash.agent_share == null
+                ? 'no done work yet'
+                : `${dash.agent_completed_tasks} of ${dash.completed_tasks} done, merged by this tool's agent (not Cursor/Copilot)`
+            }
+          />
         </div>
 
         <div className="command-card">

@@ -117,6 +117,10 @@ class SprintDashboard(BaseModel):
     total_story_points: int
     completed_story_points: int
     progress_percentage: float
+    # Done items whose agent run merged, and their share of the done count.
+    # This tool's agent only — Cursor/Copilot use on laptops is invisible here.
+    agent_completed_tasks: int
+    agent_share: float | None            # None until anything is done
     days_remaining: int | None = None
 
     velocity: int | None = None          # None until the sprint completes

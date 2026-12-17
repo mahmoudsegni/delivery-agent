@@ -259,6 +259,9 @@ class DashboardService:
         total = stats["total"]
         done = stats["done"]
         completion = round(done / total * 100, 1) if total else 0.0
+        # None (no verdict) until something is done — the Kpi renders it as a dash.
+        agent_done = stats["agent_done"]
+        agent_share = round(agent_done / done * 100, 1) if done else None
 
         # Same risk heuristic as DatabaseTools.get_release_readiness, kept in
         # step deliberately so the dashboard and the agent tell one story.
@@ -311,6 +314,8 @@ class DashboardService:
             total_story_points=stats["total_points"],
             completed_story_points=stats["done_points"],
             progress_percentage=completion,
+            agent_completed_tasks=agent_done,
+            agent_share=agent_share,
             days_remaining=days_remaining,
             velocity=sprint.velocity,
             confidence=conf.get("confidence_value") if conf else None,
@@ -334,12 +339,24 @@ class DashboardService:
                 func.coalesce(
                     func.sum(Task.story_points).filter(Task.status == "done"), 0
                 ).label("done_points"),
+                # Done AND merged by the agent's own run — not autopilot_state,
+                # which stays "dispatched" on a run that failed before a human
+                # closed the card.
+                func.count(Task.id)
+                .filter(
+                    Task.status == "done",
+                    select(AgentRun.id)
+                    .where(AgentRun.task_id == Task.id, AgentRun.status == "merged")
+                    .exists(),
+                )
+                .label("agent_done"),
             ).where(Task.sprint_id == sprint_id)
         )
         row = result.one()
         return {
             "total": row.total or 0,
             "done": row.done or 0,
+            "agent_done": row.agent_done or 0,
             "in_progress": row.in_progress or 0,
             "review": row.review or 0,
             "total_points": int(row.total_points or 0),
