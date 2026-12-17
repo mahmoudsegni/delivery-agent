@@ -30,7 +30,8 @@ Telegram.
   digests land in the team channel; on days the team does meet, paste the
   call notes and each member confirms the pre-filled draft with ✅;
   approve or reject proposals from chat: /decisions lists them,
-  /approve|/reject decides; a member with time-off today is not asked (`features/standup`)
+  /approve|/reject decides; a member with time-off today is not asked, and a day everyone is out
+  opens no round (`features/standup`)
 - **Blocker & risk detection** — cross-references task state, history and
   standup answers to flag slipping work before it slips (`features/delivery`,
   `features/stream`)

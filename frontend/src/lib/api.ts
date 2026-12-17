@@ -269,6 +269,11 @@ export async function submitStandup(
 
 export interface StandupTranscriptResult { drafted: string[]; unresolved: string[]; skipped: string[] }
 
+export async function startStandupRound(): Promise<{ round_id: string; expected_count: number }> {
+  // Routes through json() so a 409 ("nobody to ask") reads as its detail, not "409".
+  return json(await apiFetch('/api/v1/standup/start', { method: 'POST' }));
+}
+
 export async function ingestStandupTranscript(roundId: string, text: string): Promise<StandupTranscriptResult> {
   return json(await apiFetch(`/api/v1/standup/rounds/${roundId}/transcript`, {
     method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ text }),

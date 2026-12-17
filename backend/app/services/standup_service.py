@@ -362,13 +362,18 @@ class StandupService:
     # ------------------------------------------------------------------
     async def start_round(
         self, trigger: str = "manual"
-    ) -> tuple[StandupRound, list[TeamMember]]:
+    ) -> tuple[StandupRound | None, list[TeamMember]]:
         """Create a round + an entry per linked member and arm conversations.
 
         Returns (round, members). The caller is responsible for enqueuing the
         first-question DMs (keeps Webex I/O off the request path).
+        Returns (None, []) when there is nobody to prompt — every available
+        member is out today — and writes nothing: no empty round to analyze,
+        and the nudge finds no open round.
         """
         members = await self.members_to_prompt()
+        if not members:
+            return None, []
         round_ = StandupRound(
             status="collecting",
             trigger=trigger,

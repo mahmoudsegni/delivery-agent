@@ -78,6 +78,11 @@ async def start_standup(db: AsyncSession = Depends(get_db)) -> StartRoundRespons
 
     service = StandupService(db)
     round_, members = await service.start_round(trigger="manual")
+    if round_ is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Nobody to ask — everyone with recent work is out or unavailable",
+        )
 
     for member in members:
         send_standup_question.delay(round_.id, member.id)

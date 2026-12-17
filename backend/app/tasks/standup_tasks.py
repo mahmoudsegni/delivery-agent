@@ -121,6 +121,9 @@ async def _start(trigger: str) -> dict:
     async with create_task_session() as session:
         service = StandupService(session)
         round_, members = await service.start_round(trigger=trigger)
+        if round_ is None:
+            logger.info("Standup skipped: nobody to prompt (everyone out)")
+            return {"skipped": "everyone_out"}
         round_id = round_.id
         member_ids = [m.id for m in members]
 

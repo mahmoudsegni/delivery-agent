@@ -5,7 +5,7 @@ import {
   MessageSquare, ChevronDown, Timer, Bot, ExternalLink, Link2,
 } from 'lucide-react';
 import { getMemberInfo, errMsg, type AgentStep } from '../../lib/helpers';
-import { apiFetch, runAnalysis, ingestStandupTranscript, type StandupBlocker, type StandupRound, type StandupSummary } from '../../lib/api';
+import { apiFetch, runAnalysis, ingestStandupTranscript, startStandupRound, type StandupBlocker, type StandupRound, type StandupSummary } from '../../lib/api';
 import { formatTranscriptResult } from '../../lib/standupTranscript';
 import type { BlockerReport, ReleaseReport, SprintPlanReport } from '../../types';
 import { ActivityFeed } from './ActivityFeed';
@@ -151,9 +151,7 @@ export function AgentPage() {
     let roundId: string;
     let expected: number;
     try {
-      const res = await apiFetch('/api/v1/standup/start', { method: 'POST' });
-      if (!res.ok) throw new Error(`start failed: ${res.status}`);
-      const data: { round_id: string; expected_count: number } = await res.json();
+      const data = await startStandupRound();
       roundId = data.round_id;
       expected = data.expected_count;
     } catch (err) {
