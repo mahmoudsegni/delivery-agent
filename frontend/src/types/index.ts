@@ -480,6 +480,10 @@ export interface CodingStats {
   hours_saved: number;
   runs_today: number;
   dispatches_today_autopilot: number;
+  // #140's key over every done item; null until anything is done.
+  done_tasks: number;
+  agent_done_tasks: number;
+  share_of_done: number | null;
 }
 
 export type AutopilotMode = 'off' | 'propose' | 'auto';

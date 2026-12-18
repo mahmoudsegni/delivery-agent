@@ -8,6 +8,7 @@ mutates runs.
 
 import logging
 from datetime import datetime, time, timezone
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -82,9 +83,36 @@ class WorkforceStatsService:
             "hours_saved": await self._hours_saved(),
             "runs_today": runs_today,
             "dispatches_today_autopilot": dispatches_today_autopilot,
+            # #140's key over every done item, not one sprint.
+            **await self._share_of_done(),
         }
 
     # --- pieces -----------------------------------------------------------
+
+    async def _share_of_done(self) -> dict[str, Any]:
+        """Share of the team's finished work the agent's own run merged.
+
+        The Sprint page tile's key (``_sprint_stats``): done AND a merged
+        AgentRun, never ``autopilot_state`` (a run that failed before a human
+        closed the card is not agent work). ``share_of_done`` is None, not 0.0,
+        until anything is done.
+        """
+        result = await self.db.execute(
+            select(
+                func.count(Task.id),
+                func.count(Task.id).filter(
+                    select(AgentRun.id)
+                    .where(AgentRun.task_id == Task.id, AgentRun.status == "merged")
+                    .exists()
+                ),
+            ).where(Task.status == "done")
+        )
+        done, agent_done = (int(n) for n in result.one())
+        return {
+            "done_tasks": done,
+            "agent_done_tasks": agent_done,
+            "share_of_done": round(agent_done / done * 100, 1) if done else None,
+        }
 
     async def _counts_by_status(self) -> dict[str, int]:
         result = await self.db.execute(

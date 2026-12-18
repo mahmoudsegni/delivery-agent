@@ -89,6 +89,17 @@ export function WorkforceView() {
         </div>
 
         <div className="kpis" style={{ marginTop: 16 }}>
+          {/* The headline; the five below explain it. */}
+          <Kpi
+            label="Share of done work"
+            // null until anything is done — not 0%.
+            value={stats?.share_of_done == null ? null : `${Math.round(stats.share_of_done)}%`}
+            foot={
+              stats?.done_tasks
+                ? `${stats.agent_done_tasks} of ${stats.done_tasks} done items — merged by this tool's agent`
+                : 'no done work yet'
+            }
+          />
           <Kpi
             label="Runs shipped"
             value={stats ? stats.merged : null}
