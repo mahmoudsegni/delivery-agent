@@ -86,6 +86,10 @@ class ExternalTaskUpdate(BaseModel):
     # Hours. Scrum shops often estimate Tasks in hours (OriginalEstimate)
     # rather than points, so both are carried.
     estimated_hours: int | None = None
+    # Sprint membership on the tracker: a name sets it (GitHub milestone title,
+    # Linear cycle name, Jira fix version name); clear_sprint takes it out.
+    sprint_name: str | None = None
+    clear_sprint: bool = False
 
 
 class ExternalSprint(BaseModel):

@@ -426,6 +426,17 @@ class LinearTaskProvider(TaskProvider):
             if not team_id:
                 raise ValueError(f"issue {external_id} carries no team; cannot change state")
             issue_input["stateId"] = await self._target_state_id(team_id, changes.status)
+        if changes.clear_sprint:
+            issue_input["cycleId"] = None  # Linear: null removes the cycle
+        elif changes.sprint_name is not None:
+            # The cycle's uuid is the tail of the stable path list_sprints builds.
+            cycle_id = next(
+                (s.path.rsplit(":", 1)[1] for s in await self.list_sprints() if s.name == changes.sprint_name),
+                None,
+            )
+            if cycle_id is None:
+                raise ValueError(f"no cycle named {changes.sprint_name!r} for team {self.team_key}")
+            issue_input["cycleId"] = cycle_id
         if not issue_input:
             return self._map_issue(node)  # nothing asked for; nothing sent
         data = await self._data(_UPDATE_MUTATION, {"id": node["id"], "input": issue_input})

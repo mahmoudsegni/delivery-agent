@@ -6,14 +6,17 @@ Azure DevOps is read-only for this deployment (PUSH_ENABLED=false), so
 - blocker_detection: DMs each blocked item's owner over Telegram when linked,
   else Webex, with the item, the suggested action and a link — the escalation
   actually reaches a person.
-- sprint_planning: produces the ready-to-apply checklist (one ADO link per
-  item) so applying the plan in ADO is a click-through, not a re-typing job.
+- sprint_planning: moves each planned item into the sprint on GitHub / Jira /
+  Linear (milestone, fix version, cycle) when PUSH_ENABLED is on; whatever did
+  not move — and everything, on ADO / the demo / with push off — stays on the
+  ready-to-apply checklist so applying the plan is a click-through, not a
+  re-typing job.
 - retro_digest: saves the approved markdown to Sprint.retrospective_notes
   (the caller's commit makes it durable — nothing is committed here).
 - release_notes: saves the approved markdown to Sprint.release_notes — the same
   helper and the same caller-commits rule as retro_digest.
-- scope_cut: produces the move-out checklist for the items proposed to defer
-  (same read-only rule as sprint_planning — nothing moves in ADO from here).
+- scope_cut: takes the deferred items out of the sprint on GitHub / Jira /
+  Linear the same way; the move-out checklist keeps the rest.
 - standup: posts the approved digest to the team's brief rooms over every
   configured transport (``brief_tasks.push_text``) — "digests land in the team
   channel" is this branch.
@@ -38,6 +41,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.integrations.factory import get_task_provider
+from app.integrations.task_provider import ExternalTaskUpdate
 from app.integrations.telegram_client import TelegramClient
 from app.integrations.webex_client import (
     WebexClient,
@@ -47,6 +52,7 @@ from app.integrations.webex_client import (
 )
 from app.models.proposal import Proposal
 from app.models.sprint import Sprint
+from app.models.task import Task
 from app.models.team import TeamMember
 from app.services.standup_service import StandupService
 from app.tasks.brief_tasks import push_text
@@ -135,31 +141,135 @@ async def _notify_blocker_owners(
     return result
 
 
-def _sprint_checklist(proposal: Proposal) -> dict[str, Any]:
-    report = _report(proposal)
-    items = [
-        {"item": p.get("id"), "title": p.get("title"), "url": p.get("url")}
-        for p in report.get("proposedItems", []) if isinstance(p, dict)
-    ]
+# Providers whose sprint an item can be moved into / out of from here. Azure
+# DevOps stays read-only (the checklist), so does every demo provider.
+_TRACKER_PROVIDERS = frozenset({"github", "jira", "linear"})
+
+
+async def _move_on_tracker(
+    refs: list[str], sprint_name: str | None, db: AsyncSession | None
+) -> dict[str, str] | None:
+    """Move ``#ref`` items into (``sprint_name``) or out of (``None``) the tracker's sprint.
+
+    ``{ref: "moved" | "not on the tracker" | "error: ..."}`` per ref, or None when
+    nothing can move from here: no tracker provider, PUSH_ENABLED off, or no
+    session to resolve the refs on (a bare ``execute()`` from a test).
+    """
+    if settings.integration_provider not in _TRACKER_PROVIDERS or not settings.push_enabled or db is None:
+        return None
+    provider = get_task_provider()
+    outcome: dict[str, str] = {}
+    for ref in refs:
+        external_id = ref.lstrip("#")
+        found = (
+            await db.execute(select(Task.id).where(Task.external_id == external_id))
+        ).scalars().first()
+        if found is None:
+            outcome[ref] = "not on the tracker"
+            continue
+        changes = (
+            ExternalTaskUpdate(sprint_name=sprint_name) if sprint_name else ExternalTaskUpdate(clear_sprint=True)
+        )
+        try:
+            await provider.update_task(external_id, changes)
+            outcome[ref] = "moved"
+        except Exception as exc:  # noqa: BLE001 - one bad item must not stop the rest
+            logger.warning("Moving %s to sprint %r on the tracker failed: %s", ref, sprint_name, exc)
+            outcome[ref] = f"error: {exc}"
+    return outcome
+
+
+def _checklist_note(direction: str, sprint: str | None) -> str:
+    """The note on a checklist that survived the tracker attempt (``_with_tracker_moves``)."""
+    if settings.integration_provider not in _TRACKER_PROVIDERS:
+        return (
+            f"Azure DevOps is read-only from here: move these items {direction} the sprint in ADO "
+            "(links included). The next sync will pick the change up."
+        )
+    target = f"{sprint!r} " if sprint else "the sprint "
+    why = "Tracker push is off (PUSH_ENABLED=false): " if not settings.push_enabled else ""
+    return (
+        f"{why}Move these items {direction} {target}on {settings.integration_provider} by hand. "
+        "The next sync will pick the change up."
+    )
+
+
+async def _with_tracker_moves(
+    checklist: dict[str, Any],
+    sprint_name: str | None,
+    db: AsyncSession | None,
+    direction: str,
+    clear: bool = False,
+) -> dict[str, Any]:
+    """Try the tracker first; the checklist keeps whatever did not move.
+
+    ``clear`` is the scope cut's direction: out of the sprint, so the tracker
+    field is removed rather than set. No sprint name, no move — a plan without
+    a target must not clear anything.
+    """
+    items = checklist["items"]
+    refs = [i["item"] for i in items]
+    outcome = (
+        await _move_on_tracker(refs, None if clear else sprint_name, db) if refs and sprint_name else None
+    )
+    if outcome is None:
+        return {**checklist, "note": _checklist_note(direction, sprint_name)}
+    moved = [r for r, s in outcome.items() if s == "moved"]
+    failed = [f"{r}: {s}" for r, s in outcome.items() if s.startswith("error")]
+    skipped = [f"{r}: {s}" for r, s in outcome.items() if s == "not on the tracker"]
+    remaining = [i for i in items if i["item"] not in moved]
     return {
-        "action": "apply_in_ado",
-        "targetSprint": report.get("targetSprint"),
-        "items": items,
-        "note": "Azure DevOps is read-only from here: move these items into the sprint in ADO "
-                "(links included). The next sync will pick the change up.",
+        "action": "apply_in_tracker",
+        "targetSprint": sprint_name,
+        "items": remaining,
+        "moved": moved,
+        "skipped": skipped,
+        "failed": failed,
+        "note": (
+            f"Moved {len(moved)} item(s) {direction} {sprint_name!r} on the tracker "
+            f"({settings.integration_provider}); the next sync picks the change up."
+            + (" The items listed did not move — they need a human." if remaining else "")
+        ),
     }
 
 
-def _scope_cut_checklist(proposal: Proposal) -> dict[str, Any]:
+def _applied(result: dict[str, Any]) -> bool:
+    """Every tracker item moved — nothing is left for a human to do by hand.
+
+    A failed item stays on ``items``, so the empty checklist covers it.
+    """
+    return bool(result.get("moved")) and not result["items"]
+
+
+async def _sprint_checklist(proposal: Proposal, db: AsyncSession | None) -> dict[str, Any]:
+    report = _report(proposal)
+    sprint_name = report.get("targetSprint")
+    checklist = {
+        "action": "apply_in_ado",
+        "targetSprint": sprint_name,
+        "items": [
+            {"item": p.get("id"), "title": p.get("title"), "url": p.get("url")}
+            for p in report.get("proposedItems", []) if isinstance(p, dict)
+        ],
+    }
+    return await _with_tracker_moves(checklist, sprint_name, db, "into")
+
+
+async def _scope_cut_checklist(proposal: Proposal, db: AsyncSession | None) -> dict[str, Any]:
     content = proposal.content or {}
     titles = {i["item"]: i.get("title") for i in content.get("items", []) if isinstance(i, dict)}
-    return {
+    sprint_name: str | None = None
+    if db is not None and content.get("sprint_id"):
+        sprint = (
+            await db.execute(select(Sprint).where(Sprint.id == UUID(content["sprint_id"])))
+        ).scalar_one_or_none()
+        sprint_name = sprint.name if sprint else None
+    checklist = {
         "action": "apply_in_ado",
         "targetSprint": content.get("sprint_id"),
         "items": [{"item": d, "title": titles.get(d, "")} for d in content.get("defer", [])],
-        "note": "Azure DevOps is read-only from here: move these items out of the sprint in ADO "
-                "(next sprint or backlog). The next sync will pick the change up.",
     }
+    return await _with_tracker_moves(checklist, sprint_name, db, "out of", clear=True)
 
 
 async def _save_to_sprint(
@@ -221,8 +331,9 @@ async def apply_decision(
             proposal.execution_result = {
                 **(proposal.execution_result or {}), "approval_reason": reason,
             }
-        # Approval does something: notify blocker owners / produce the ADO checklist / save the
-        # retro or release notes / post the standup digest.
+        # Approval does something: notify blocker owners / move the plan's items on the
+        # tracker (or leave the ADO checklist) / save the retro or release notes / post
+        # the standup digest.
         await execute(proposal, reviewer, db)
     else:
         proposal.state = "rejected"
@@ -247,9 +358,13 @@ async def execute(proposal: Proposal, approver: str, db: AsyncSession | None = N
             if result.get("saved"):
                 proposal.state = "executed"
         elif proposal.type == "sprint_planning":
-            result = _sprint_checklist(proposal)
+            result = await _sprint_checklist(proposal, db)
+            if _applied(result):
+                proposal.state = "executed"
         elif proposal.type == "scope_cut":
-            result = _scope_cut_checklist(proposal)
+            result = await _scope_cut_checklist(proposal, db)
+            if _applied(result):
+                proposal.state = "executed"
         elif proposal.type == "standup":
             result = await _post_digest(proposal)
             if result.get("pushed"):

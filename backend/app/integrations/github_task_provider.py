@@ -19,7 +19,7 @@ PUSH_ENABLED off means this provider refuses to mutate the repository.
 import asyncio
 import logging
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 
@@ -228,7 +228,7 @@ class GitHubTaskProvider(TaskProvider):
                 return out
             page += 1
 
-    async def list_sprints(self) -> list[ExternalSprint]:
+    async def _milestones(self) -> list[dict[str, Any]]:
         resp = await self._request(
             "GET", f"/repos/{self.repo}/milestones", params={"state": "all", "per_page": 100}
         )
@@ -236,8 +236,12 @@ class GitHubTaskProvider(TaskProvider):
             logger.warning("milestones forbidden; sprints will be empty")
             return []
         resp.raise_for_status()
+        milestones: list[dict[str, Any]] = resp.json()
+        return milestones
+
+    async def list_sprints(self) -> list[ExternalSprint]:
         sprints: list[ExternalSprint] = []
-        for m in resp.json():
+        for m in await self._milestones():
             due = _parse_iso(m.get("due_on"))
             sprints.append(
                 ExternalSprint(
@@ -326,6 +330,17 @@ class GitHubTaskProvider(TaskProvider):
             if hours:
                 keep.append(f"estimate:{hours}h")
             payload["labels"] = keep
+
+        if changes.clear_sprint:
+            payload["milestone"] = None
+        elif changes.sprint_name is not None:
+            number = next(
+                (m["number"] for m in await self._milestones() if m.get("title") == changes.sprint_name),
+                None,
+            )
+            if number is None:
+                raise ValueError(f"no milestone named {changes.sprint_name!r} in {self.repo}")
+            payload["milestone"] = number
 
         resp = await self._request("PATCH", f"/repos/{self.repo}/issues/{external_id}", json=payload)
         resp.raise_for_status()

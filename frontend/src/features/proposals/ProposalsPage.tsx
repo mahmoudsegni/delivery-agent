@@ -33,8 +33,9 @@ type CodingPrContent = {
 
 /** What approving actually did — proposal_executor's receipt. */
 type ExecutionOutcome = {
-  action?: 'notify_owners' | 'apply_in_ado';
+  action?: 'notify_owners' | 'apply_in_ado' | 'apply_in_tracker';
   sent?: string[];
+  moved?: string[];
   skipped?: string[];
   failed?: string[];
   targetSprint?: string | null;
@@ -479,7 +480,7 @@ export function ProposalsPage() {
   );
 }
 
-// What approving actually did (Webex notifications sent, ADO checklist, …).
+// What approving actually did (Webex notifications sent, tracker moves, ADO checklist, …).
 function ExecutionResult({ result }: { result?: ExecutionOutcome | null }) {
   if (!result) return null;
   const list = (label: string, items?: string[]) =>
@@ -502,15 +503,32 @@ function ExecutionResult({ result }: { result?: ExecutionOutcome | null }) {
           {list('Failed', result.failed)}
         </>
       )}
-      {result.action === 'apply_in_ado' && (
-        <div style={{ marginTop: 6 }}>
-          <strong>Apply in Azure DevOps{result.targetSprint ? ` → ${result.targetSprint}` : ''}:</strong>
-          <ul style={{ margin: '4px 0 0 18px' }}>
-            {(result.items || []).map((it, i: number) => (
-              <li key={i}>{it.url ? <a href={it.url} target="_blank" rel="noreferrer">{it.item}</a> : it.item} {it.title}</li>
-            ))}
-          </ul>
-        </div>
+      {result.action === 'apply_in_tracker' && (
+        <>
+          <div>Moved on the tracker → {result.targetSprint}: {result.moved?.length || 0} item(s).</div>
+          {list('Moved', result.moved)}
+        </>
+      )}
+      {(result.action === 'apply_in_ado' || result.action === 'apply_in_tracker') &&
+        (result.items?.length ?? 0) > 0 && (
+          <div style={{ marginTop: 6 }}>
+            <strong>
+              {result.action === 'apply_in_tracker'
+                ? 'Still to move by hand:'
+                : `Apply in Azure DevOps${result.targetSprint ? ` → ${result.targetSprint}` : ''}:`}
+            </strong>
+            <ul style={{ margin: '4px 0 0 18px' }}>
+              {(result.items || []).map((it, i: number) => (
+                <li key={i}>{it.url ? <a href={it.url} target="_blank" rel="noreferrer">{it.item}</a> : it.item} {it.title}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      {result.action === 'apply_in_tracker' && (
+        <>
+          {list('Skipped', result.skipped)}
+          {list('Failed', result.failed)}
+        </>
       )}
       {result.note && <div style={{ marginTop: 6 }}>{result.note}</div>}
       {result.error && <div style={{ color: 'var(--danger)' }}>Execution error: {result.error}</div>}

@@ -23,7 +23,7 @@ status edit); everything else is a PUT on the issue fields.
 import asyncio
 import logging
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 
@@ -317,14 +317,19 @@ class JiraTaskProvider(TaskProvider):
         issues = resp.json().get("issues") or []
         return issues[0]["key"].split("-", 1)[0] if issues else None
 
-    async def list_sprints(self) -> list[ExternalSprint]:
+    async def _versions(self) -> tuple[str | None, list[dict[str, Any]]]:
+        """The project's fix versions, with the key ``list_sprints`` builds paths from."""
         key = await self._project_key()
         if key is None:
-            return []
+            return None, []
         resp = await self._request("GET", f"/rest/api/3/project/{key}/versions")
         resp.raise_for_status()
+        return key, resp.json()
+
+    async def list_sprints(self) -> list[ExternalSprint]:
+        key, versions = await self._versions()
         sprints: list[ExternalSprint] = []
-        for v in resp.json():
+        for v in versions:
             released = _parse_iso(v.get("releaseDate"))
             sprints.append(
                 ExternalSprint(
@@ -422,6 +427,16 @@ class JiraTaskProvider(TaskProvider):
             fields["priority"] = {"name": _OUR_PRIORITY_TO_JIRA[changes.priority]}
         if changes.assignee_name is not None:
             fields["assignee"] = {"id": await self._assignee_id(changes.assignee_name)}
+        if changes.clear_sprint:
+            fields["fixVersions"] = []
+        elif changes.sprint_name is not None:
+            _, versions = await self._versions()
+            version_id = next(
+                (str(v["id"]) for v in versions if v.get("name") == changes.sprint_name), None
+            )
+            if version_id is None:
+                raise ValueError(f"no fix version named {changes.sprint_name!r} in {self.url}")
+            fields["fixVersions"] = [{"id": version_id}]
         if fields:
             resp = await self._request(
                 "PUT", f"/rest/api/3/issue/{external_id}", json={"fields": fields}
