@@ -21,6 +21,7 @@ is just the transport loop + routing.
 import asyncio
 import logging
 import re
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import String, cast, select
@@ -75,6 +76,23 @@ def _parse_decision(text: str) -> tuple[str, str, str] | None:
     return action, short, reason
 
 
+def _tracker_line(proposal: Proposal) -> str:
+    """What #150 moved on the tracker, for a chat approver: the counts, and the
+    refs that still need a human — the web receipt lists them, chat has no list."""
+    result: dict[str, Any] = proposal.execution_result or {}
+    if result.get("action") != "apply_in_tracker":
+        return ""
+    direction = "out of" if proposal.type == "scope_cut" else "into"
+    left = [i["item"] for i in result["items"]]
+    line = (
+        f"\n↗ Moved {len(result['moved'])} item(s) {direction} {result['targetSprint']} "
+        f"on {settings.integration_provider}"
+    )
+    if left:
+        line += f" — still to move by hand: {', '.join(left)}"
+    return line
+
+
 async def decide_from_chat(session, text: str, command: str, reviewer: str) -> str:
     """Resolve the short id against pending proposals, apply, publish, reply.
 
@@ -97,12 +115,12 @@ async def decide_from_chat(session, text: str, command: str, reviewer: str) -> s
     if len(rows) > 1:
         return f"Ambiguous #{short} — use more characters"
     summary = _summary(rows[0], None, None)  # the sentence /decisions showed
-    await apply_decision(
+    proposal = await apply_decision(
         session, UUID(rows[0].id), approve=action == "approve", reason=reason, reviewer=reviewer
     )
     await publish_event(_DECISION_INVALIDATION)
     verb = "✅ Approved" if action == "approve" else "🚫 Rejected"
-    return f"{verb} #{short} — {summary}"
+    return f"{verb} #{short} — {summary}{_tracker_line(proposal)}"
 
 
 async def handle_update(update: dict, client: TelegramClient) -> None:

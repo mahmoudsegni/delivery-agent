@@ -1216,17 +1216,20 @@ def _db_guard(stmt):
     raise AssertionError("this path must not reach the DB")
 
 
-async def _run_decide(monkeypatch, text, rows, *, member=True):
+async def _run_decide(monkeypatch, text, rows, *, member=True, result=None):
     calls, published = [], []
 
     async def _apply(session, proposal_id, *, approve, reason, reviewer):
         calls.append(dict(approve=approve, reason=reason, reviewer=reviewer))
+        return rows[0] if rows else None  # the real apply_decision returns the refreshed proposal
 
     async def _publish(msg):
         published.append(msg)
 
     monkeypatch.setattr(telegram_bot, "apply_decision", _apply)
     monkeypatch.setattr(telegram_bot, "publish_event", _publish)
+    if result is not None:
+        rows[0].execution_result = result
     client, _ = await _run(
         monkeypatch, text, member=member, session=_session_returning(rows)
     )
@@ -1237,6 +1240,34 @@ async def test_approve_from_chat_applies_decision_and_publishes(monkeypatch):
     reply, calls, published = await _run_decide(monkeypatch, "/approve 00000001 ship it", [_pending()])
     assert calls == [dict(approve=True, reason="ship it", reviewer="Sarah Chen")]
     assert published == [DECISION_MSG]
+    assert reply == "✅ Approved #00000001 — Cut the loyalty batch · 2d"
+
+
+async def test_approve_from_chat_reports_what_moved_on_the_tracker(monkeypatch):
+    receipt = {
+        "action": "apply_in_tracker",
+        "targetSprint": "Sprint 24",
+        "moved": ["#42", "#43"],
+        "items": [{"item": "#77", "title": "Loyalty batch"}],
+    }
+    reply, _, _ = await _run_decide(monkeypatch, "/approve 00000001", [_pending()], result=receipt)
+    assert reply.endswith(
+        "\n↗ Moved 2 item(s) out of Sprint 24 on mock — still to move by hand: #77"
+    )
+    plan = _pending()
+    plan.type = "sprint_planning"
+    reply, _, _ = await _run_decide(monkeypatch, "/approve 00000001", [plan], result=receipt)
+    assert reply.endswith(
+        "\n↗ Moved 2 item(s) into Sprint 24 on mock — still to move by hand: #77"
+    )
+    reply, _, _ = await _run_decide(
+        monkeypatch, "/approve 00000001", [_pending()], result={**receipt, "items": []}
+    )
+    assert reply.endswith("\n↗ Moved 2 item(s) out of Sprint 24 on mock")
+    # a demo / Azure DevOps approval leaves no tracker line, and neither does a plain one
+    reply, _, _ = await _run_decide(
+        monkeypatch, "/approve 00000001", [_pending()], result={"action": "apply_in_ado"}
+    )
     assert reply == "✅ Approved #00000001 — Cut the loyalty batch · 2d"
 
 
