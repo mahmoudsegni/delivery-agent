@@ -537,6 +537,15 @@ class DashboardService:
                 ).label("completed"),
                 func.count(Task.id).label("items"),
                 func.count(Task.id).filter(Task.status == "done").label("items_done"),
+                # #140's key per sprint: done AND a merged run of the agent's own.
+                func.count(Task.id)
+                .filter(
+                    Task.status == "done",
+                    select(AgentRun.id)
+                    .where(AgentRun.task_id == Task.id, AgentRun.status == "merged")
+                    .exists(),
+                )
+                .label("agent_done"),
             )
             .outerjoin(Task, Task.sprint_id == Sprint.id)
             .where(Sprint.status.in_(["active", "completed"]))
@@ -563,6 +572,11 @@ class DashboardService:
                 completed_points=int((r.items_done if use_items else r.completed) or 0),
                 velocity=r.velocity,
                 in_flight=r.status == "active",
+                agent_done=int(r.agent_done or 0),
+                # Counts over counts; None (not 0.0) when nothing is done yet.
+                agent_share=(
+                    round(int(r.agent_done or 0) / int(r.items_done) * 100, 1) if r.items_done else None
+                ),
             )
             for r in rows
         ]

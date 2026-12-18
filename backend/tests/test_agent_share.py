@@ -112,6 +112,47 @@ async def test_agent_deliveries_are_the_done_items_a_merged_run_delivered():
     assert "ORDER BY agent_runs.created_at DESC, tasks.title" in sql
 
 
+async def test_velocity_history_carries_the_share_per_sprint():
+    # Newest first, as the query returns them; the response is chronological.
+    def row(id, name, status, items_done, agent_done):
+        return SimpleNamespace(
+            id=id,
+            name=name,
+            start_date=date(2026, 1, 5),
+            status=status,
+            velocity=None,
+            committed=0,
+            completed=0,
+            items=0,
+            items_done=items_done,
+            agent_done=agent_done,
+        )
+
+    rows = [
+        row("s3", "S3", "active", 0, 0),
+        row("s2", "S2", "completed", 4, 0),
+        row("s1", "S1", "completed", 4, 2),
+    ]
+    session = _CaptureSession(_row(0, 0, 0), deliveries=rows)
+
+    resp = await DashboardService(session).velocity_history("stream-1", 8)
+
+    assert [p.name for p in resp.points] == ["S1", "S2", "S3"]
+    assert [(p.agent_done, p.agent_share) for p in resp.points] == [(2, 50.0), (0, 0.0), (0, None)]
+    sql = " ".join(
+        str(
+            session.statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        ).split()
+    )
+    # The same correlated EXISTS as the tile, as one more counted column.
+    assert "count(tasks.id) FILTER (WHERE tasks.status = 'done' AND (EXISTS (SELECT agent_runs.id" in sql
+    assert "agent_runs.task_id = tasks.id" in sql
+    assert "agent_runs.status = 'merged'" in sql
+    assert "GROUP BY sprints.id" in sql
+
+
 async def test_agent_deliveries_map_a_row():
     row = SimpleNamespace(
         _mapping={

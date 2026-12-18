@@ -658,6 +658,9 @@ export interface VelocityPoint {
   completed_points: number;
   velocity: number | null;
   in_flight: boolean;
+  /** Done items a merged agent run closed, and their share of completed_points — null until anything is done. */
+  agent_done: number;
+  agent_share: number | null;
 }
 
 export interface VelocityResponse {

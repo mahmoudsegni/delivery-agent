@@ -5,6 +5,7 @@ import {
 } from '../../hooks/useApi';
 import { DRAFT_BUTTONS, draftAvailability } from '../../lib/draftActions';
 import { errMsg } from '../../lib/helpers';
+import { agentShareTrend } from '../../lib/agentShareTrend';
 import { BarChart, Legend, LineChart, Meter, HBars, shortDate, money } from '../../ui/charts';
 import { withProjection } from '../../lib/burndownGuides';
 import { Badge } from '../../ui/Badge';
@@ -138,6 +139,7 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
   const stale = dash.stale_tasks;
   const load = showAll ? dash.team_load : dash.team_load.filter((m) => m.assigned_hours > 0 || m.in_progress > 0);
   const mean = velocity?.rolling_mean ?? null;
+  const agentTrend = agentShareTrend(velocity?.points);
   const availability = draftAvailability(dash);
 
   // Negative days_remaining means the sprint end date has passed but it is
@@ -252,7 +254,8 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
             foot={
               dash.agent_share == null
                 ? 'no done work yet'
-                : `${dash.agent_completed_tasks} of ${dash.completed_tasks} done, merged by this tool's agent (not Cursor/Copilot)`
+                : `${dash.agent_completed_tasks} of ${dash.completed_tasks} done, merged by this tool's agent (not Cursor/Copilot)` +
+                  (agentTrend ? ` · ${agentTrend}` : '')
             }
           />
         </div>

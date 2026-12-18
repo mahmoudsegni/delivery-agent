@@ -154,6 +154,10 @@ class VelocityPoint(BaseModel):
     completed_points: int
     velocity: int | None = None   # the stored value; None while in flight
     in_flight: bool = False
+    # Done items a merged agent run closed (#140's key) — counts, never points;
+    # the share is None until anything is done, like the KPI tile.
+    agent_done: int = 0
+    agent_share: float | None = None
 
 
 class VelocityResponse(BaseModel):
