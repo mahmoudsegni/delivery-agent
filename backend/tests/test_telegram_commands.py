@@ -1271,6 +1271,30 @@ async def test_approve_from_chat_reports_what_moved_on_the_tracker(monkeypatch):
     assert reply == "✅ Approved #00000001 — Cut the loyalty batch · 2d"
 
 
+async def test_approve_from_chat_names_why_each_ref_stayed(monkeypatch):
+    receipt = {
+        "action": "apply_in_tracker",
+        "targetSprint": "Sprint 24",
+        "moved": ["#42"],
+        "items": [{"item": r} for r in ("#77", "#78", "#79")],
+        "skipped": ["#77: not on the tracker"],
+        "failed": ["#78: error: " + "x" * 100, "#79: error: 404 Not Found"],
+    }
+    reply, _, _ = await _run_decide(monkeypatch, "/approve 00000001", [_pending()], result=receipt)
+    assert reply.endswith(
+        "\n↗ Moved 1 item(s) out of Sprint 24 on mock — still to move by hand: "
+        "#77 (not on the tracker), #78 (" + "x" * 57 + "…), #79 (404 Not Found)"
+    )
+    # a ref with no reason row (never attempted) stays bare
+    reply, _, _ = await _run_decide(
+        monkeypatch,
+        "/approve 00000001",
+        [_pending()],
+        result={**receipt, "skipped": ["#77: not on the tracker"], "failed": []},
+    )
+    assert reply.endswith("still to move by hand: #77 (not on the tracker), #78, #79")
+
+
 async def test_reject_from_chat_stores_reason(monkeypatch):
     reply, calls, published = await _run_decide(
         monkeypatch, "/reject #00000001 too risky", [_pending()]

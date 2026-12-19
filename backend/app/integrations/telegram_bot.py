@@ -78,12 +78,19 @@ def _parse_decision(text: str) -> tuple[str, str, str] | None:
 
 def _tracker_line(proposal: Proposal) -> str:
     """What #150 moved on the tracker, for a chat approver: the counts, and the
-    refs that still need a human — the web receipt lists them, chat has no list."""
+    refs that still need a human — the web receipt lists them with the reason,
+    chat has no list, so each ref carries it: "#78 (not on the tracker)" is a
+    typo to fix, "#79 (404 Not Found)" a row to move by hand."""
     result: dict[str, Any] = proposal.execution_result or {}
     if result.get("action") != "apply_in_tracker":
         return ""
     direction = "out of" if proposal.type == "scope_cut" else "into"
-    left = [i["item"] for i in result["items"]]
+    why: dict[str, str] = {}
+    for row in [*result.get("skipped", []), *result.get("failed", [])]:
+        ref, _, reason = row.partition(": ")  # a ref never has ": ", an exception may
+        reason = reason.removeprefix("error: ")  # the row already says it failed
+        why[ref] = reason if len(reason) <= 60 else reason[:57] + "…"  # an httpx error carries a URL
+    left = [f"{i['item']} ({why[i['item']]})" if i["item"] in why else i["item"] for i in result["items"]]
     line = (
         f"\n↗ Moved {len(result['moved'])} item(s) {direction} {result['targetSprint']} "
         f"on {settings.integration_provider}"
