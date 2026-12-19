@@ -22,6 +22,9 @@ type Proposal = {
   execution_result?: ExecutionOutcome | null;
 };
 
+/** One graded acceptance criterion — CodingRunService._check_spec, in spec order. */
+type SpecCriterion = { text: string; met: boolean | null; note?: string };
+
 /** Content of a coding_pr proposal (written by the backend when the PR opens). */
 type CodingPrContent = {
   run_id?: string;
@@ -29,6 +32,8 @@ type CodingPrContent = {
   pr_url?: string | null;
   diff_summary?: string | null;
   diff?: string | null;
+  criteria?: SpecCriterion[];
+  spec_check_note?: string | null;
 };
 
 /** What approving actually did — proposal_executor's receipt. */
@@ -320,6 +325,7 @@ export function ProposalsPage() {
 
                 {isCodingPr(selectedProposal) && selectedProposal.content && (() => {
                   const c = selectedProposal.content as CodingPrContent;
+                  const criteria = c.criteria ?? [];
                   return (
                     <div className="proposal-detail-section">
                       <h3><GitPullRequest size={16} strokeWidth={2.5} /> Pull Request</h3>
@@ -328,6 +334,24 @@ export function ProposalsPage() {
                         {c.pr_url && <div>PR: <a href={c.pr_url} target="_blank" rel="noreferrer">{c.pr_url}</a></div>}
                         {c.diff_summary && <div>{c.diff_summary}</div>}
                       </div>
+                      {criteria.length > 0 && (
+                        <div style={{ marginTop: 10, fontSize: 13 }}>
+                          <div style={{ fontWeight: 600 }}>
+                            Spec check: {criteria.filter((k) => k.met === true).length} of {criteria.length} criteria met
+                          </div>
+                          <ul style={{ margin: '4px 0 0', paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                            {criteria.map((k, i) => (
+                              <li key={i}>
+                                {k.met === true ? '✓' : k.met === false ? '✗' : '?'} {k.text}
+                                {k.note && <span style={{ color: 'var(--ink-soft)' }}> — {k.note}</span>}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {c.spec_check_note && (
+                        <div style={{ marginTop: 6, fontSize: 12, color: 'var(--ink-soft)' }}>{c.spec_check_note}</div>
+                      )}
                       {c.diff && (
                         <pre className="proposal-pre" style={{ marginTop: 10, maxHeight: 240, overflow: 'auto' }}>{c.diff}</pre>
                       )}

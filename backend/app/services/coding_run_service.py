@@ -23,9 +23,20 @@ from app.integrations.coding_agent_factory import get_coding_agent
 from app.models.agent_run import AgentRun
 from app.models.proposal import Proposal
 from app.models.task import Task
+from app.services.groq_client import GroqError, groq_json
 from app.services.run_event_service import RunEventRecorder
 
 logger = logging.getLogger(__name__)
+
+_SPEC_CHECK_SYSTEM_PROMPT = (
+    "You are a senior engineer reviewing whether a pull request's diff meets each "
+    "acceptance criterion of its spec. Return ONLY a single valid JSON object: "
+    '{"criteria": [{"met": true, "note": "where the diff shows it"}, '
+    '{"met": false, "note": "what is missing"}, {"met": null, "note": "why the diff alone cannot show it"}]} '
+    "with exactly one entry per criterion, in the order given, and nothing else. "
+    "`met` is null when only a pipeline, a deployment or a human could confirm it. "
+    "No markdown, no code fences, no prose outside the JSON."
+)
 
 
 def _diff_paths(diff: str) -> list[str]:
@@ -127,6 +138,43 @@ class CodingRunService:
         if settings.require_tests and not any("test" in p.lower() for p in paths):
             raise GuardrailViolation("require_tests is on but the diff touches no test files.")
 
+    async def _check_spec(self, spec: AgentSpec, result: AgentRunResult) -> None:
+        """Grade the diff against spec.acceptance, one row per criterion in order.
+
+        A reading aid for the reviewer, never a gate: an unavailable model or an
+        off-shape answer leaves ``criteria`` empty with a note, and the run goes on.
+        """
+        if not spec.acceptance or not result.diff:
+            return
+        prompt = (
+            "Check whether this diff meets each acceptance criterion of its spec.\n\n"
+            f"{spec.summary}\n\nCriteria:\n"
+            + "\n".join(f"{i}. {c}" for i, c in enumerate(spec.acceptance, 1))
+            + f"\n\nDiff:\n{result.diff}"
+        )
+        try:
+            answer = await groq_json(prompt, _SPEC_CHECK_SYSTEM_PROMPT, feature="spec_check")
+        except GroqError as exc:
+            result.spec_check_note = f"Spec check unavailable ({exc})."
+            return
+        rows = answer.get("criteria")
+        # Positional answer zipped to the spec: a count mismatch (non-dict rows
+        # are not grades) is off-shape, nothing is graded.
+        rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+        if len(rows) != len(spec.acceptance):
+            result.spec_check_note = (
+                f"Spec check skipped: the model graded {len(rows)} of {len(spec.acceptance)} criteria."
+            )
+            return
+        result.criteria = [
+            {
+                "text": text,
+                "met": row.get("met") if isinstance(row.get("met"), bool) else None,
+                "note": str(row.get("note") or "")[:200],
+            }
+            for text, row in zip(spec.acceptance, rows, strict=True)
+        ]
+
     # ---- steps ---------------------------------------------------------
     async def do_groom(self, run: AgentRun, task: Task) -> AgentSpec:
         spec = await self.agent.groom(self._task_dict(task))
@@ -165,6 +213,7 @@ class CodingRunService:
         await self._safe_emit(
             recorder, "lifecycle", f"Guardrails passed ({result.diff_lines} changed lines)"
         )
+        await self._check_spec(spec, result)
         run.cost_estimate += result.cost
         if run.cost_estimate > settings.coding_agent_cost_ceiling:
             raise GuardrailViolation(
@@ -223,6 +272,8 @@ class CodingRunService:
             "diff_summary": result.get("summary"),
             "diff": result.get("diff"),
             "diff_lines": result.get("diff_lines"),
+            "criteria": result.get("criteria"),
+            "spec_check_note": result.get("spec_check_note"),
             "spec": run.spec,
         }
         reasoning = (run.spec or {}).get("summary") or "Coding-agent pull request."
@@ -268,6 +319,7 @@ class CodingRunService:
         await self._safe_emit(
             recorder, "lifecycle", f"Guardrails passed ({result.diff_lines} changed lines)"
         )
+        await self._check_spec(spec, result)
         run.cost_estimate += result.cost
         run.iteration += 1
         run.last_review_comment = comment

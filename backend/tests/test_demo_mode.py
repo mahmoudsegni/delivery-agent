@@ -32,6 +32,7 @@ RELEASE = "Release readiness facts (computed, do not change the status):"
 BRIEF = "Write the morning brief for 2026-11-15 from the live delivery data below."
 TRIAGE = "Decide whether this task is suitable for an autonomous AI coding agent."
 TRANSCRIPT = "Extract the standup updates from this meeting transcript."
+SPEC_CHECK = "Check whether this diff meets each acceptance criterion of its spec."
 ASK_SYSTEM = (
     "You are the delivery manager for this organization, answering a busy executive."
 )
@@ -50,6 +51,7 @@ def test_each_agent_kind_replays_parseable_json_with_expected_shape():
         ),
         TRIAGE: ({"suitable", "confidence", "reason"}, str),
         TRANSCRIPT: ({"speakers"}, list),
+        SPEC_CHECK: ({"criteria"}, list),
     }
     for prompt, (keys, blockers_type) in shapes.items():
         data = extract_json(demo_completion(msg(prompt)))
@@ -70,6 +72,10 @@ def test_each_agent_kind_replays_parseable_json_with_expected_shape():
         if prompt == TRIAGE:
             assert data["suitable"] in (True, False)
             assert data["confidence"] in ("low", "medium", "high")
+        if prompt == SPEC_CHECK:
+            # one entry per criterion of the mock spec, in order
+            assert len(data["criteria"]) == 3
+            assert all({"met", "note"} <= r.keys() for r in data["criteria"])
 
 
 def test_ask_questions_get_markdown_not_json():
@@ -257,7 +263,7 @@ def test_agent_request_task_replays_in_demo_mode_without_key(monkeypatch):
 def test_demo_responses_stay_in_the_fictional_world():
     corpus = "\n".join(
         demo_completion(msg(p))
-        for p in (STANDUP, BLOCKERS, PLAN, DRAFTS, RELEASE, BRIEF, TRIAGE)
+        for p in (STANDUP, BLOCKERS, PLAN, DRAFTS, RELEASE, BRIEF, TRIAGE, SPEC_CHECK)
     ) + "\n".join(demo_completion(msg(f"q{i}", ASK_SYSTEM)) for i in range(3))
     assert "2403" in corpus or "Storefront" in corpus or "Loyalty" in corpus
     for real in ("Microsoft", "Azure OpenAI", "OpenAI, Inc", "Groq"):

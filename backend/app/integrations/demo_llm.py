@@ -411,9 +411,26 @@ _TRANSCRIPT = [
     }
 ]
 
+# ------------------------------------------------------- spec check (coding run)
+# One entry per criterion, in the order given — CodingRunService._check_spec
+# zips them to spec.acceptance, so every variant carries three (the mock's).
+_SPEC_CHECK = [
+    {"criteria": [
+        {"met": True, "note": "feature_<sid>() returns True on the path the criterion describes."},
+        {"met": True, "note": "test_feature_<sid>() asserts the new behaviour."},
+        {"met": None, "note": "A pipeline result is not in the diff; the CI poll decides."},
+    ]},
+    {"criteria": [
+        {"met": True, "note": "The endpoint and its error path are both in the diff."},
+        {"met": False, "note": "No test covers the empty-basket branch the criterion names."},
+        {"met": None, "note": "Only the pipeline can show whether the build is green."},
+    ]},
+]
+
 # Marker (lowercased substring) -> variants, first match wins. Anything that
 # matches no marker is an ask-the-DM style question.
 _KINDS: tuple[tuple[str, list], ...] = (
+    ("meets each acceptance criterion", _SPEC_CHECK),
     ("analyze today's standup", _STANDUP),
     ("meeting transcript", _TRANSCRIPT),
     ("blocked or stuck work items", _BLOCKERS),

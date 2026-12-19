@@ -11,7 +11,7 @@ default repo. The base branch stays config-bound.
 """
 
 from abc import ABC, abstractmethod
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -46,6 +46,10 @@ class AgentRunResult(BaseModel):
     cost: float = 0.0
     summary: str = ""
     empty: bool = False
+    # Filled by CodingRunService._check_spec, never by an adapter: one row per
+    # spec.acceptance criterion, in order, plus why the check is missing if it is.
+    criteria: list[dict[str, Any]] = []
+    spec_check_note: str | None = None
 
 
 class CIStatus(BaseModel):

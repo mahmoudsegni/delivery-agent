@@ -42,8 +42,9 @@ Telegram.
 - **Release readiness scoring** — a confidence model over live task state,
   not replayed history (see `backend/tests/test_burndown.py` for why that
   distinction matters) (`features/portfolio`, `backend/app/services/confidence_service.py`)
-- **Code review proposals** — PR triage summaries drafted for the reviewer,
-  never auto-merged (`features/prs`)
+- **Code review proposals** — PR triage summaries drafted for the reviewer, and
+  the agent's diff graded against the spec's acceptance criteria (✓ / ✗ / ? with
+  a line of why) on the PR card, never auto-merged (`features/prs`)
 - **Review-aging split** — median decision wait for agent vs human proposals,
   with a >24h pending warning in the Decision Queue (the 2026 industry
   benchmark story: agent work stalls in human review — measured on our own
