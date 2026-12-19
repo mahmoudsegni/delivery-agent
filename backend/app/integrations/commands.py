@@ -225,6 +225,7 @@ _TYPE_LABEL = {
     "sprint_planning": "Sprint plan",
     "blocker_detection": "Blockers",
     "release_management": "Release",
+    "acceptance_drafts": "Backlog drafts",
 }
 
 

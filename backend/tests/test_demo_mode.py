@@ -27,6 +27,7 @@ def msg(prompt: str, system: str = "You are a helpful assistant.") -> list[dict]
 STANDUP = "Analyze today's standup. For each team member I provide yesterday/today/blockers."
 BLOCKERS = "Blocked or stuck work items from Azure DevOps (facts, do not change them):"
 PLAN = "Plan Sprint 2404.\n\nCandidate backlog items (pick only from these, by 'item'):"
+DRAFTS = "Draft acceptance criteria for these backlog items (facts, do not change the titles):"
 RELEASE = "Release readiness facts (computed, do not change the status):"
 BRIEF = "Write the morning brief for 2026-11-15 from the live delivery data below."
 TRIAGE = "Decide whether this task is suitable for an autonomous AI coding agent."
@@ -41,6 +42,7 @@ def test_each_agent_kind_replays_parseable_json_with_expected_shape():
         STANDUP: ({"blockers", "risks", "recommendations", "summary"}, list),
         BLOCKERS: ({"actions", "recommendations", "summary"}, dict),
         PLAN: ({"sprintGoal", "proposedItems", "recommendations"}, list),
+        DRAFTS: ({"items"}, list),
         RELEASE: ({"recommendation"}, str),
         BRIEF: (
             {"headline", "shipped", "ai_delivered", "risks", "needs_decision", "numbers", "narrative"},
@@ -61,6 +63,10 @@ def test_each_agent_kind_replays_parseable_json_with_expected_shape():
                 assert b["severity"] in ("High", "Medium", "Low")
         if prompt == BLOCKERS:
             assert isinstance(data["actions"], blockers_type)
+        if prompt == DRAFTS:
+            # the three items the seed (#147) leaves blank, each drafted with criteria
+            assert {i["item"] for i in data["items"]} == {"#4108", "#4110", "#4121"}
+            assert all(i["description"] and len(i["acceptance_criteria"]) >= 2 for i in data["items"])
         if prompt == TRIAGE:
             assert data["suitable"] in (True, False)
             assert data["confidence"] in ("low", "medium", "high")
@@ -251,7 +257,7 @@ def test_agent_request_task_replays_in_demo_mode_without_key(monkeypatch):
 def test_demo_responses_stay_in_the_fictional_world():
     corpus = "\n".join(
         demo_completion(msg(p))
-        for p in (STANDUP, BLOCKERS, PLAN, RELEASE, BRIEF, TRIAGE)
+        for p in (STANDUP, BLOCKERS, PLAN, DRAFTS, RELEASE, BRIEF, TRIAGE)
     ) + "\n".join(demo_completion(msg(f"q{i}", ASK_SYSTEM)) for i in range(3))
     assert "2403" in corpus or "Storefront" in corpus or "Loyalty" in corpus
     for real in ("Microsoft", "Azure OpenAI", "OpenAI, Inc", "Groq"):

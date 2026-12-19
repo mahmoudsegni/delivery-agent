@@ -310,6 +310,9 @@ class GitHubTaskProvider(TaskProvider):
             payload["title"] = changes.title
         if changes.description is not None:
             payload["body"] = changes.description
+            # Criteria live in the body (as create_task writes them) — only alongside one.
+            if changes.acceptance_criteria:
+                payload["body"] += f"\n\n## Acceptance criteria\n{changes.acceptance_criteria}"
         if changes.assignee_name is not None:
             payload["assignees"] = [changes.assignee_name]
 

@@ -416,7 +416,10 @@ class LinearTaskProvider(TaskProvider):
         if changes.title is not None:
             issue_input["title"] = changes.title
         if changes.description is not None:
+            # Criteria live in the description (as create_task writes them) — only alongside one.
             issue_input["description"] = changes.description
+            if changes.acceptance_criteria:
+                issue_input["description"] += f"\n\n## Acceptance criteria\n{changes.acceptance_criteria}"
         if changes.priority is not None:
             issue_input["priority"] = _OUR_PRIORITY_TO_LINEAR[changes.priority]
         if changes.assignee_name is not None:

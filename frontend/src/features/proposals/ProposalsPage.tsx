@@ -33,9 +33,11 @@ type CodingPrContent = {
 
 /** What approving actually did — proposal_executor's receipt. */
 type ExecutionOutcome = {
-  action?: 'notify_owners' | 'apply_in_ado' | 'apply_in_tracker';
+  action?: 'notify_owners' | 'apply_in_ado' | 'apply_in_tracker' | 'write_acceptance_drafts';
   sent?: string[];
   moved?: string[];
+  written?: string[];
+  pushed?: string[];
   skipped?: string[];
   failed?: string[];
   targetSprint?: string | null;
@@ -403,7 +405,8 @@ export function ProposalsPage() {
                       </>
                     ) : (
                       <>
-                        {editableText(selectedProposal.content) && (
+                        {/* A backlog draft writes its report, not this text — an Edit here would be ignored. */}
+                        {editableText(selectedProposal.content) && selectedProposal.type !== 'acceptance_drafts' && (
                           <Button variant="secondary" onClick={() => setEditText(editableText(selectedProposal.content)![1])} disabled={actionLoading} icon={<Pencil size={15} strokeWidth={2.5} />} style={{ flex: 1, justifyContent: 'center' }}>
                             Edit
                           </Button>
@@ -507,6 +510,15 @@ function ExecutionResult({ result }: { result?: ExecutionOutcome | null }) {
         <>
           <div>Moved on the tracker → {result.targetSprint}: {result.moved?.length || 0} item(s).</div>
           {list('Moved', result.moved)}
+        </>
+      )}
+      {result.action === 'write_acceptance_drafts' && (
+        <>
+          <div>Description + acceptance criteria written to {result.written?.length || 0} item(s).</div>
+          {list('Written', result.written)}
+          {list('Pushed to the tracker', result.pushed)}
+          {list('Skipped', result.skipped)}
+          {list('Failed', result.failed)}
         </>
       )}
       {(result.action === 'apply_in_ado' || result.action === 'apply_in_tracker') &&

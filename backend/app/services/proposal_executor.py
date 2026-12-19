@@ -15,6 +15,9 @@ Azure DevOps is read-only for this deployment (PUSH_ENABLED=false), so
   (the caller's commit makes it durable — nothing is committed here).
 - release_notes: saves the approved markdown to Sprint.release_notes — the same
   helper and the same caller-commits rule as retro_digest.
+- acceptance_drafts: writes the approved description + acceptance criteria to
+  each drafted item (local row, then GitHub / Jira / Linear when PUSH_ENABLED is
+  on); an item described since the draft is skipped.
 - scope_cut: takes the deferred items out of the sprint on GitHub / Jira /
   Linear the same way; the move-out checklist keeps the rest.
 - standup: posts the approved digest to the team's brief rooms over every
@@ -141,8 +144,8 @@ async def _notify_blocker_owners(
     return result
 
 
-# Providers whose sprint an item can be moved into / out of from here. Azure
-# DevOps stays read-only (the checklist), so does every demo provider.
+# Providers whose items take a sprint move or a drafted description from here.
+# Azure DevOps stays read-only (the checklist), so does every demo provider.
 _TRACKER_PROVIDERS = frozenset({"github", "jira", "linear"})
 
 
@@ -306,6 +309,63 @@ async def _post_digest(proposal: Proposal) -> dict[str, Any]:
     return result
 
 
+async def _write_acceptance_drafts(
+    proposal: Proposal, db: AsyncSession | None
+) -> dict[str, Any]:
+    """Write an approved backlog draft's description + criteria to its items.
+
+    The local rows first; then, on GitHub / Jira / Linear with PUSH_ENABLED on,
+    the tracker's items too (the body carries the criteria section the way
+    ``create_task`` writes it). An item described since the draft is skipped,
+    never overwritten; one bad item does not stop the rest.
+    """
+    result: dict[str, Any] = {
+        "action": "write_acceptance_drafts", "written": [], "skipped": [], "failed": [],
+    }
+    drafts = [i for i in _report(proposal).get("items", []) if isinstance(i, dict)]
+    if db is None or not drafts:
+        return result
+    tasks = (
+        await db.execute(select(Task).where(Task.id.in_([i["task_id"] for i in drafts])))
+    ).scalars().all()
+    by_id = {t.id: t for t in tasks}
+    push = settings.integration_provider in _TRACKER_PROVIDERS and settings.push_enabled
+    provider = get_task_provider() if push else None
+    for d in drafts:
+        t = by_id.get(d.get("task_id") or "")
+        if t is None:
+            result["skipped"].append(f"{d.get('item')}: not found")
+            continue
+        if (t.description or "").strip():
+            result["skipped"].append(f"{d['item']}: already has a description")
+            continue
+        t.description = d["description"]
+        t.acceptance_criteria = "\n".join(f"- {c}" for c in d.get("acceptance_criteria") or []) or None
+        result["written"].append(d["item"])
+        if provider is None or not t.external_id:
+            continue
+        try:
+            await provider.update_task(
+                t.external_id,
+                ExternalTaskUpdate(description=t.description, acceptance_criteria=t.acceptance_criteria),
+            )
+            result.setdefault("pushed", []).append(d["item"])
+        except Exception as exc:  # noqa: BLE001 - the local write stands; name the tracker row
+            logger.warning("Writing the draft for %s to the tracker failed: %s", d["item"], exc)
+            result["failed"].append(f"{d['item']}: {exc}")
+    if provider is None:
+        why = (
+            "Azure DevOps is read-only from here" if settings.integration_provider == "tfs"
+            else "PUSH_ENABLED is off" if settings.integration_provider in _TRACKER_PROVIDERS
+            else f"the {settings.integration_provider} provider has no write side"
+        )
+        result["note"] = (
+            f"Written locally only — {why}. A synced item's next sync restores the tracker's "
+            "text: paste the draft there by hand (the proposal keeps it)."
+        )
+    return result
+
+
 async def apply_decision(
     db: AsyncSession, proposal_id: UUID, *, approve: bool, reason: str | None, reviewer: str
 ) -> Proposal:
@@ -333,7 +393,7 @@ async def apply_decision(
             }
         # Approval does something: notify blocker owners / move the plan's items on the
         # tracker (or leave the ADO checklist) / save the retro or release notes / post
-        # the standup digest.
+        # the standup digest / write the backlog drafts.
         await execute(proposal, reviewer, db)
     else:
         proposal.state = "rejected"
@@ -372,6 +432,10 @@ async def execute(proposal: Proposal, approver: str, db: AsyncSession | None = N
         elif proposal.type == "release_notes":
             result = await _save_to_sprint(proposal, db, "release_notes", "save_release_notes")
             if result.get("saved"):
+                proposal.state = "executed"
+        elif proposal.type == "acceptance_drafts":
+            result = await _write_acceptance_drafts(proposal, db)
+            if result.get("written"):
                 proposal.state = "executed"
         else:
             return

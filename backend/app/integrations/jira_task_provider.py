@@ -422,7 +422,11 @@ class JiraTaskProvider(TaskProvider):
         if changes.title is not None:
             fields["summary"] = changes.title
         if changes.description is not None:
-            fields["description"] = _text_doc(changes.description)
+            # Criteria live in the description (as create_task writes them) — only alongside one.
+            body = changes.description
+            if changes.acceptance_criteria:
+                body += f"\n\n## Acceptance criteria\n{changes.acceptance_criteria}"
+            fields["description"] = _text_doc(body)
         if changes.priority is not None:
             fields["priority"] = {"name": _OUR_PRIORITY_TO_JIRA[changes.priority]}
         if changes.assignee_name is not None:

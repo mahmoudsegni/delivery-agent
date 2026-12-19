@@ -150,7 +150,7 @@ def _proposal_response(p: Proposal) -> ProposalResponse:
     )
 
 
-ANALYSES = {"sprint_planning", "blocker_detection", "release_management"}
+ANALYSES = {"sprint_planning", "blocker_detection", "release_management", "acceptance_drafts"}
 
 
 @router.post("/analysis/{kind}")
@@ -172,6 +172,8 @@ async def run_analysis(
             return await service.plan_sprint()
         if kind == "blocker_detection":
             return await service.detect_blockers()
+        if kind == "acceptance_drafts":
+            return await service.draft_acceptance_criteria()
         return await service.assess_release(sprint_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))

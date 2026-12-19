@@ -26,6 +26,10 @@ Telegram.
   availability (`features/proposals`, `features/capacity`) — dated time off
   prorates it, and a public holiday is one entry (Team time off on the Capacity
   rail), one row per member
+- **Backlog drafts** — an item with no description gets an LLM-drafted
+  description + acceptance criteria as a proposal; approving writes them to the
+  item (and to GitHub / Jira / Linear when push is on), never over a description
+  someone typed meanwhile (`features/backlog`, `features/proposals`)
 - **Async standups over Telegram** — the bot asks, devs answer in chat,
   digests land in the team channel; on days the team does meet, paste the
   call notes and each member confirms the pre-filled draft with ✅;

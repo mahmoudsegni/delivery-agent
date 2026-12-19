@@ -158,7 +158,7 @@ function MainApp() {
           setOpenTaskId={setOpenTaskId}
         />
       )}
-      {page === 'backlog' && <BacklogView teamFilter={teamFilter} onClearTeam={() => setTeamFilter(null)} sprintId={sprintId} />}
+      {page === 'backlog' && <BacklogView teamFilter={teamFilter} onClearTeam={() => setTeamFilter(null)} sprintId={sprintId} onOpenProposals={() => setPage('proposals')} />}
       {page === 'features' && <FeaturesView />}
       {page === 'capacity' && <CapacityView />}
       {page === 'agent' && <AgentPage />}

@@ -1,5 +1,6 @@
-"""The agent's three analyses — sprint planning, blocker detection, release
-assessment — computed over the LIVE delivery data synced from Azure DevOps.
+"""The agent's analyses — sprint planning, blocker detection, release
+assessment, backlog drafts — computed over the LIVE delivery data synced from
+Azure DevOps.
 
 Design rule: the facts are computed here, deterministically, from the DB
 (who is overloaded, what is on hold, how long something has sat in a state,
@@ -44,6 +45,7 @@ CONTAINER_TYPES = {"Feature", "Epic", "Release"}
 # Plannable = what a sprint plan picks; ADO Tasks are children of these.
 PLANNABLE_TYPES = FEATURE_TYPES | BUG_TYPES
 PRIORITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+_DRAFT_CAP = 5  # Backlog drafts per proposal: the unrefined items, top ones first.
 
 
 # ----------------------------------------------------------------------
@@ -112,6 +114,18 @@ def duplicate_titles(tasks: Sequence[Task]) -> list[tuple[Task, Task]]:
         else:
             originals[key] = t
     return found
+
+
+def _drafts_text(items: Sequence[dict[str, Any]]) -> str:
+    """The draft as the approver reads it: one block per item, criteria as bullets."""
+    blocks = []
+    for i in items:
+        lines = [f"{i['item']} {i['title']}", i["description"]]
+        if i["acceptance_criteria"]:
+            lines.append("Acceptance criteria:")
+            lines += [f"- {c}" for c in i["acceptance_criteria"]]
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
 
 
 class AgentAnalysisService:
@@ -199,13 +213,20 @@ class AgentAnalysisService:
         return load
 
     async def _save(
-        self, kind: str, summary: str, report: dict[str, Any], confidence: str
+        self, kind: str, summary: str, report: dict[str, Any], confidence: str,
+        reasoning: str | None = None,
     ) -> str:
+        """Persist a ``pending_review`` proposal.
+
+        ``content.content`` is what the Proposals page shows; ``reasoning`` (the
+        summary by default) is the one line every queue shows — a draft passes a
+        long text as the content and a short one as the reasoning.
+        """
         proposal = Proposal(
             type=kind,
             state="pending_review",
             content={"content": summary, "report": report},
-            reasoning=summary,
+            reasoning=reasoning or summary,
             confidence=confidence,
             created_by_agent="delivery-agent",
         )
@@ -401,6 +422,79 @@ class AgentAnalysisService:
                 + [_item("unassigned", t) for t in unassigned]
             ),
         }
+
+    # ------------------------------------------------------------------
+    # Backlog drafts (LLM over the unrefined items)
+    # ------------------------------------------------------------------
+    async def draft_acceptance_criteria(self) -> dict[str, Any]:
+        """LLM drafts a description + acceptance criteria for the unrefined items.
+
+        ``grooming_data``'s unrefined set (open, no description), the top
+        ``_DRAFT_CAP`` by priority. The model sees title / type / area / points
+        only and every id it returns is checked against the candidates, as in
+        ``plan_sprint``. Saved as an ``acceptance_drafts`` proposal whose
+        ``content`` is the draft itself and whose ``reasoning`` is the one-line
+        summary the queues show; approving it writes the text
+        (``proposal_executor._write_acceptance_drafts``). Raises ValueError
+        when there is nothing to draft — nothing is saved then.
+        """
+        as_of = await self._data_as_of()
+        rows = (await self.db.execute(select(Task).where(Task.status != "done"))).scalars().all()
+        # The same set grooming_data counts as unrefined — containers included, the
+        # proposal's "N unrefined" must match the Backlog chip's.
+        blank = [t for t in rows if not (t.description or "").strip()]
+        if not blank:
+            raise ValueError("No unrefined backlog items — every open item already has a description.")
+        blank.sort(key=lambda t: (PRIORITY_RANK.get(t.priority, 2), t.priority_order))
+        candidates = blank[:_DRAFT_CAP]
+        by_ref = {item_ref(t): t for t in candidates}
+        facts = [
+            {"item": item_ref(t), "title": t.title, "type": t.work_item_type, "priority": t.priority,
+             "area": t.project_name, "points": t.story_points, "hours": t.estimated_hours}
+            for t in candidates
+        ]
+        ai, ai_note = await self._ai(
+            "Draft acceptance criteria for these backlog items (facts, do not change the titles):\n"
+            f"{json.dumps(facts, ensure_ascii=False)}\n\n"
+            "For each item write a one-paragraph description of the work as a delivery manager "
+            "would brief it, and 2-4 acceptance criteria a tester can check (one line each). Use "
+            "only what the title, type and area imply — invent no deadlines, names or numbers.\n"
+            'Return JSON: {"items": [{"item": "#123", "description": "", "acceptance_criteria": ["", ""]}]}',
+            "You are a backlog-refinement assistant. Only use item ids from the list. Return valid JSON only.",
+        )
+        answers: dict[str, dict[str, Any]] = {}
+        for p in ai.get("items") or [] if isinstance(ai.get("items"), list) else []:
+            if isinstance(p, dict):
+                answers.setdefault(str(p.get("item", "")).strip(), p)  # a repeated id keeps its first draft
+        picked: list[dict[str, Any]] = []
+        for ref, t in by_ref.items():  # the candidates' order (priority); invented ids are never looked up
+            p = answers.get(ref)
+            if p is None:
+                continue
+            description = str(p.get("description") or "").strip()
+            if not description:
+                continue  # criteria without a description leave the item unrefined
+            criteria = p.get("acceptance_criteria")
+            criteria = [str(c).strip() for c in criteria if str(c).strip()] if isinstance(criteria, list) else []
+            picked.append({
+                "item": ref, "task_id": t.id, "title": t.title,
+                "description": description, "acceptance_criteria": criteria,
+            })
+        if not picked:
+            raise ValueError(ai_note or "The model drafted nothing for the unrefined items — try again.")
+        report = {
+            "id": f"REFINE-{as_of.strftime('%Y%m%d')}",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "dataAsOf": as_of.isoformat(),
+            "unrefined": len(blank),
+            "items": picked,
+        }
+        report_id = await self._save(
+            "acceptance_drafts", _drafts_text(picked), report, "medium",
+            reasoning=(f"{len(picked)} of {len(blank)} unrefined item(s) drafted — approve to write "
+                       "the description and acceptance criteria; the draft is on the proposal."),
+        )
+        return {"proposal_id": report_id, "report": report}
 
     async def detect_blockers(self) -> dict[str, Any]:
         data = await self.detect_blockers_data()

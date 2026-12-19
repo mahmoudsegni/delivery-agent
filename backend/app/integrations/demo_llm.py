@@ -74,6 +74,53 @@ _STANDUP = [
     },
 ]
 
+# ------------------------------------------------- backlog-drafts agent
+_ACCEPTANCE = [
+    {
+        "items": [
+            {
+                "item": "#4108",
+                "description": (
+                    "Phase 10 of the automation test-case refactor: split the remaining end-to-end "
+                    "suites by journey (login, checkout, loyalty), move shared setup into fixtures, "
+                    "and tag every case with the release it guards."
+                ),
+                "acceptance_criteria": [
+                    "Every phase-10 suite runs from a clean checkout with one command and no manual setup.",
+                    "Shared fixtures replace the duplicated login and cart setup across the suites.",
+                    "Each case carries a release tag; a failed run names the journey it broke.",
+                ],
+            },
+            {
+                "item": "#4110",
+                "description": (
+                    "Document the suggested CDN solution for Pulse: architecture, cache and "
+                    "invalidation rules, the configuration per environment and the rollback path, "
+                    "written for the engineer on call."
+                ),
+                "acceptance_criteria": [
+                    "The document covers architecture, cache rules, invalidation and rollback.",
+                    "Each environment's configuration is listed with its owner.",
+                    "An engineer who has not seen the spike can roll out, or roll back, from the document alone.",
+                ],
+            },
+            {
+                "item": "#4121",
+                "description": (
+                    "Replace the order-number generator with a database-backed sequence: one table, "
+                    "an atomic increment inside the order transaction, and a migration for existing "
+                    "orders."
+                ),
+                "acceptance_criteria": [
+                    "Two concurrent checkouts never receive the same order number.",
+                    "Existing order numbers are kept and the migration is reversible.",
+                    "The API response and the customer email show the same number.",
+                ],
+            },
+        ]
+    }
+]
+
 # ------------------------------------------------- blocker-detection agent
 _BLOCKERS = [
     {
@@ -371,6 +418,7 @@ _KINDS: tuple[tuple[str, list], ...] = (
     ("meeting transcript", _TRANSCRIPT),
     ("blocked or stuck work items", _BLOCKERS),
     ("candidate backlog items", _SPRINT_PLAN),
+    ("draft acceptance criteria", _ACCEPTANCE),
     ("release readiness facts", _RELEASE),
     ("draft release notes", _RELEASE_NOTES),
     ("draft a sprint retro", _RETRO),

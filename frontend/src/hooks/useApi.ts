@@ -13,7 +13,7 @@ import {
   getSprintDashboard, getTeamLoad, getVelocity, getDeliverySummary, getIntegrationHealth,
   getCostByStream, getWorkforceTrend, getFlowMetrics, getRoadmap, getBurndown, snapshotSprint,
   getForecast, getInvestmentProfile, getInvestmentTrend, getLlmUsage, getGrooming,
-  search, draftSprint,
+  search, draftSprint, runAnalysis,
 } from '../lib/api';
 import type { SprintDraftKind } from '../lib/draftActions';
 
@@ -411,6 +411,11 @@ export function useGrooming() {
     queryFn: getGrooming,
     refetchInterval: 120_000,
   });
+}
+
+/** Backlog drafts (#154): one pending_review proposal per click, approved on the Proposals page. */
+export function useDraftAcceptance() {
+  return useMutation({ mutationFn: () => runAnalysis('acceptance_drafts') });
 }
 
 export function useLlmUsage(days = 7) {

@@ -215,7 +215,7 @@ export async function updateProposal(
 }
 
 // ---- Agent analyses (computed server-side from the synced ADO data) ----
-export type AnalysisKind = 'sprint_planning' | 'blocker_detection' | 'release_management';
+export type AnalysisKind = 'sprint_planning' | 'blocker_detection' | 'release_management' | 'acceptance_drafts';
 
 export async function runAnalysis(kind: AnalysisKind): Promise<{ proposal_id: string; report: AnalysisReport }> {
   return json(await apiFetch(`/api/v1/agent/analysis/${kind}`, { method: 'POST' }));

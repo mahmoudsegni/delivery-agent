@@ -1,7 +1,8 @@
 import { useState, type CSSProperties } from 'react';
-import { Plus, X } from 'lucide-react';
+import { Plus, Sparkles, X } from 'lucide-react';
 import { subAreaColor, isDefect, typeChip } from '../../lib/subAreas';
-import { useTasks, useTeamMembers, useCodingRuns, useFeatures, useGrooming } from '../../hooks/useApi';
+import { useTasks, useTeamMembers, useCodingRuns, useFeatures, useGrooming, useDraftAcceptance } from '../../hooks/useApi';
+import { errMsg } from '../../lib/helpers';
 import { Button } from '../../ui/Button';
 import { Spinner } from '../../ui/Spinner';
 import { EmptyState } from '../../ui/EmptyState';
@@ -15,14 +16,17 @@ interface BacklogViewProps {
   onClearTeam: () => void;
   /** null = show every sprint. */
   sprintId: string | null;
+  /** Where the backlog draft lands: one Approve on the Proposals page writes it. */
+  onOpenProposals: () => void;
 }
 
 const taskHours = (t: { estimated_hours: number | null; story_points: number | null }) =>
   t.estimated_hours ?? t.story_points ?? 0;
 
 /** Backlog hygiene chips (issue #56, drill-down #58): counts from /agent/grooming, click to see items. */
-function HygieneChips() {
+function HygieneChips({ onOpenProposals }: { onOpenProposals: () => void }) {
   const { data } = useGrooming();
+  const draft = useDraftAcceptance();
   const [open, setOpen] = useState<string | null>(null);
   const s = data?.summary;
   if (!s || !data) return null;
@@ -67,13 +71,32 @@ function HygieneChips() {
               </div>
             ))
           )}
+          {open === 'unrefined' && items.length > 0 && (
+            <div className="hygiene-item" style={{ alignItems: 'center', gap: 10, marginTop: 4 }}>
+              <Button
+                variant="secondary"
+                icon={<Sparkles size={13} strokeWidth={2.5} />}
+                onClick={() => draft.mutate()}
+                disabled={draft.isPending}
+                style={{ fontSize: 12, padding: '3px 10px' }}
+              >
+                {draft.isPending ? 'Drafting…' : 'Draft with AI'}
+              </Button>
+              {draft.isSuccess && (
+                <button type="button" className="link-btn" onClick={onOpenProposals}>
+                  Draft saved — approve it on the Proposals page →
+                </button>
+              )}
+              {draft.error && <span style={{ color: 'var(--danger)' }}>{errMsg(draft.error, 'Drafting failed')}</span>}
+            </div>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-export function BacklogView({ teamFilter, onClearTeam, sprintId }: BacklogViewProps) {
+export function BacklogView({ teamFilter, onClearTeam, sprintId, onOpenProposals }: BacklogViewProps) {
   const { data: allTasks = [], isLoading } = useTasks();
   const tasks = sprintId ? allTasks.filter((t) => t.sprint_id === sprintId) : allTasks;
   const { data: members = [] } = useTeamMembers();
@@ -115,7 +138,7 @@ export function BacklogView({ teamFilter, onClearTeam, sprintId }: BacklogViewPr
             <X size={13} strokeWidth={2.5} />
           </button>
         )}
-        <HygieneChips />
+        <HygieneChips onOpenProposals={onOpenProposals} />
         <div className="header-actions">
           <span className="mono" style={{ color: 'var(--ink-soft)', marginRight: 8, fontSize: 12, fontWeight: 600 }}>
             {visible.length} items · {totalHours}h total
