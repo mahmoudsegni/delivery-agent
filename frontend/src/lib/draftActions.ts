@@ -13,6 +13,20 @@ export function draftAvailability(
   };
 }
 
+export type SprintLifecycleAction = 'activate' | 'complete';
+
+// The one lifecycle move a sprint's status allows. A sprint created on the Board
+// is "planning" (the switcher says "upcoming") until someone sets it active, and
+// nothing but a tracker's dates completes one — so on the demo the retro button
+// above stays disabled until this runs.
+export function nextLifecycleAction(
+  status: string,
+): { action: SprintLifecycleAction; label: string } | null {
+  if (status === 'planning') return { action: 'activate', label: 'Set active' };
+  if (status === 'active') return { action: 'complete', label: 'Complete sprint' };
+  return null;
+}
+
 export const DRAFT_BUTTONS: ReadonlyArray<{ kind: SprintDraftKind; label: string }> = [
   { kind: 'retro', label: 'Draft retro' },
   { kind: 'release-notes', label: 'Release notes' },

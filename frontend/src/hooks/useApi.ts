@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import type { AskMessage, AutopilotUpdate, FeatureCreate, SprintCreate, TaskCreate, TaskUpdate } from '../types';
 import {
   listTasks, createTask, updateTask, syncTasks, listTeamMembers, listAbsences, createAbsence, createTeamAbsence, deleteAbsence, getSprints, createSprint,
+  sprintLifecycle,
   getFeatures, createFeature, getCodingRepositories, createCodingRepository,
   createProposal, type CreateProposalBody, listProposals,
   getPortfolio, getStreams, getStream, approveProposal, rejectProposal,
@@ -15,7 +16,7 @@ import {
   getForecast, getInvestmentProfile, getInvestmentTrend, getLlmUsage, getGrooming,
   search, draftSprint, runAnalysis,
 } from '../lib/api';
-import type { SprintDraftKind } from '../lib/draftActions';
+import type { SprintDraftKind, SprintLifecycleAction } from '../lib/draftActions';
 
 export const taskKeys = { all: ['tasks'] as const };
 export const teamKeys = { all: ['team-members'] as const };
@@ -92,6 +93,20 @@ export function useCreateSprint() {
   return useMutation({
     mutationFn: (body: SprintCreate) => createSprint(body),
     onSuccess: () => qc.invalidateQueries({ queryKey: sprintKeys.all }),
+  });
+}
+
+/** Set active / complete a sprint — status feeds the switcher, the dashboard, the burndown. */
+export function useSprintLifecycle() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { sprintId: string; action: SprintLifecycleAction }) => sprintLifecycle(v.sprintId, v.action),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: sprintKeys.all });
+      qc.invalidateQueries({ queryKey: dashboardKeys.all });
+      qc.invalidateQueries({ queryKey: burndownKeys.all });
+      qc.invalidateQueries({ queryKey: forecastKeys.all });
+    },
   });
 }
 

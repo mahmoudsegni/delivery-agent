@@ -9,7 +9,7 @@ import type {
   SprintBurndown, SprintDashboard, SprintForecast, TeamLoadRow, VelocityResponse, WorkforceTrend,
   SearchResults,
 } from '../types';
-import type { SprintDraftKind } from './draftActions';
+import type { SprintDraftKind, SprintLifecycleAction } from './draftActions';
 
 // Base URL for the backend. Empty in local dev (`npm run dev`) so paths stay
 // relative ("/api/v1/...") and flow through the Vite proxy. Set at build time
@@ -160,6 +160,16 @@ export async function getSprints(status?: string): Promise<Sprint[]> {
 
 export async function createSprint(body: SprintCreate): Promise<Sprint> {
   return json<Sprint>(await apiFetch('/api/v1/sprints', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) }));
+}
+
+// The two lifecycle moves. A Board-created sprint stays "planning" until
+// activate runs (a tracker's sync flips the status by dates otherwise), and only
+// complete ever writes "completed" — the status the retro draft and the velocity
+// history key on.
+export async function sprintLifecycle(sprintId: string, action: SprintLifecycleAction): Promise<Sprint> {
+  return json<Sprint>(
+    await apiFetch(`/api/v1/sprints/${sprintId}/${action}`, { method: 'POST', headers: JSON_HEADERS }),
+  );
 }
 
 // ---- Features ----

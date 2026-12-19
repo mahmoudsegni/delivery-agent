@@ -20,6 +20,7 @@ from app.schemas.sprint import (
     TaskToSprintRequest,
 )
 from app.schemas.task import TaskListResponse, TaskResponse
+from app.services.confidence_service import ConfidenceService
 from app.services.forecast_service import forecast
 from app.services.sprint_service import (
     PendingReleaseNotesError,
@@ -163,7 +164,14 @@ async def complete_sprint(
     sprint_id: UUID,
     db: AsyncSession = Depends(get_db),
 ) -> SprintResponse:
-    """Complete a sprint (calculates velocity)."""
+    """Complete a sprint (snapshots today, then calculates velocity).
+
+    The beat job snapshots active sprints only, so a sprint completed this
+    morning would end its burndown a point short without this. Taken here, not
+    in the service: confidence_service imports SprintService — the other
+    direction is a cycle.
+    """
+    await ConfidenceService(db).snapshot_sprint(str(sprint_id))
     service = SprintService(db)
     try:
         sprint = await service.complete_sprint(sprint_id)

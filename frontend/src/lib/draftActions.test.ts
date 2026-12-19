@@ -1,5 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { draftAvailability } from './draftActions';
+import { draftAvailability, nextLifecycleAction } from './draftActions';
+
+describe('nextLifecycleAction', () => {
+  it('planning → Set active, active → Complete sprint', () => {
+    expect(nextLifecycleAction('planning')).toEqual({ action: 'activate', label: 'Set active' });
+    expect(nextLifecycleAction('active')).toEqual({ action: 'complete', label: 'Complete sprint' });
+  });
+
+  it('completed / cancelled: nothing left to move', () => {
+    expect(nextLifecycleAction('completed')).toBeNull();
+    expect(nextLifecycleAction('cancelled')).toBeNull();
+  });
+});
 
 describe('draftAvailability', () => {
   it('completed sprint: retro and release notes on, scope cut off (it needs an active sprint)', () => {

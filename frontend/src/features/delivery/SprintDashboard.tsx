@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { CalendarClock, RefreshCw } from 'lucide-react';
 import {
-  useBurndown, useForecast, useSnapshotSprint, useSprintDashboard, useSprints, useSprintDraft, useVelocity,
+  useBurndown, useForecast, useSnapshotSprint, useSprintDashboard, useSprints, useSprintDraft, useSprintLifecycle, useVelocity,
 } from '../../hooks/useApi';
-import { DRAFT_BUTTONS, draftAvailability } from '../../lib/draftActions';
+import { DRAFT_BUTTONS, draftAvailability, nextLifecycleAction } from '../../lib/draftActions';
 import { errMsg } from '../../lib/helpers';
 import { agentShareTrend } from '../../lib/agentShareTrend';
 import { BarChart, Legend, LineChart, Meter, HBars, shortDate, money } from '../../ui/charts';
@@ -13,6 +13,7 @@ import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
 import { Formula, Kpi } from '../../ui/Kpi';
 import { Markdown } from '../../ui/Markdown';
+import { Modal } from '../../ui/Modal';
 
 /** Same bands as CommandCenter and StreamView — one health scale everywhere. */
 const scoreColor = (v: number) =>
@@ -50,7 +51,9 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
   const { data: velocity } = useVelocity(dash?.stream_id ?? null, 8);
   const snapshot = useSnapshotSprint();
   const draft = useSprintDraft();
+  const lifecycle = useSprintLifecycle();
   const [showAll, setShowAll] = useState(false);
+  const [confirmComplete, setConfirmComplete] = useState(false);
 
   const burndownSeries = useMemo(() => {
     // The forecast only becomes geometry when the Monte-Carlo run had real
@@ -141,6 +144,8 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
   const mean = velocity?.rolling_mean ?? null;
   const agentTrend = agentShareTrend(velocity?.points);
   const availability = draftAvailability(dash);
+  const next = nextLifecycleAction(dash.status);
+  const openItems = dash.total_tasks - dash.completed_tasks;
 
   // Negative days_remaining means the sprint end date has passed but it is
   // still marked active — say so rather than printing "-30 days left".
@@ -175,10 +180,56 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
               {draft.isPending && draft.variables?.kind === kind ? 'Drafting…' : label}
             </Button>
           ))}
+          {next && (
+            <Button
+              variant="secondary"
+              disabled={lifecycle.isPending}
+              onClick={() => (next.action === 'activate'
+                ? lifecycle.mutate({ sprintId: dash.sprint_id, action: 'activate' })
+                : setConfirmComplete(true))}
+            >
+              {lifecycle.isPending ? 'Working…' : next.label}
+            </Button>
+          )}
         </div>
       </header>
 
+      {confirmComplete && (
+        <Modal
+          title={`Complete ${dash.name}?`}
+          onClose={() => setConfirmComplete(false)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setConfirmComplete(false)}>Cancel</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setConfirmComplete(false);
+                  // Pin the page to this sprint: with sprintId null the dashboard
+                  // resolves "the active sprint", which this one stops being.
+                  onSelectSprint(dash.sprint_id);
+                  lifecycle.mutate({ sprintId: dash.sprint_id, action: 'complete' });
+                }}
+              >
+                Complete sprint
+              </Button>
+            </>
+          }
+        >
+          <p>
+            {openItems > 0
+              ? `${openItems} of ${dash.total_tasks} items are still open and stay in this sprint. `
+              : 'Every item is done. '}
+            Today&apos;s burndown point is taken, the done work is recorded as the
+            sprint&apos;s velocity, and the retro draft unlocks.
+          </p>
+        </Modal>
+      )}
+
       <div className="content">
+        {lifecycle.isError && (
+          <div className="alert alert-error" style={{ marginBottom: 16 }}>{errMsg(lifecycle.error, 'Sprint update failed')}</div>
+        )}
         {draft.isError && (
           <div className="alert alert-error" style={{ marginBottom: 16 }}>{errMsg(draft.error, 'Draft failed')}</div>
         )}
