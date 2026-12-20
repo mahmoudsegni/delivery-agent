@@ -238,7 +238,7 @@ def _decision_row(d: DecisionItem, now: datetime) -> str:
     short = f" #{d.id[:8]}" if d.state == "pending_review" else ""
     return (
         f"{'⚠️ ' if d.escalated else ''}"
-        f"{_TYPE_LABEL.get(d.type, d.type.replace('_', ' '))} {d.summary[:120]}{age}{short}"
+        f"{_TYPE_LABEL.get(d.type, d.type.replace('_', ' '))} {d.summary[:160]}{age}{short}"
     )
 
 

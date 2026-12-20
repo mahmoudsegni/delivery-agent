@@ -1138,7 +1138,7 @@ def test_decisions_unknown_type_falls_back_and_truncates_summary():
         [_decision(0, type="mystery_thing", summary="L" * 300)], "", _NOW
     )
     assert "mystery thing L" in reply
-    assert "L" * 120 in reply and "L" * 121 not in reply
+    assert "L" * 160 in reply and "L" * 161 not in reply
 
 
 async def test_decisions_route_renders_queue(monkeypatch):

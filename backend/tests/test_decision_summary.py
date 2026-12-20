@@ -1,0 +1,113 @@
+"""Pure tests for the decision queue's coding_pr sentence (issue #160).
+
+No network, no DB: ``_summary`` runs on detached ``Proposal`` / ``AgentRun`` rows
+built by hand, and the one case through the real ``decision_items`` feeds a
+session that answers its reads from a queue (pending, approved-open, runs,
+titles — in that order).
+"""
+
+import asyncio
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from app.api.v1.exec import DecisionItem, _summary, decision_items
+from app.integrations.commands import _decision_row
+from app.models.agent_run import AgentRun
+from app.models.proposal import Proposal
+
+_NOW = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+GRADED = [
+    {"text": "Endpoint behaves as described", "met": True, "note": ""},
+    {"text": "Tests added/updated", "met": True, "note": ""},
+    {"text": "CI green", "met": None, "note": "only the pipeline can show it"},
+]
+VERDICT = " — spec check: 2 of 3 criteria met"
+
+
+def _pr(state="pending_review", id="p1"):
+    # scope / escalated set by hand: their column defaults apply at flush only,
+    # and DecisionItem refuses the None a detached row carries.
+    return Proposal(id=id, type="coding_pr", state=state, scope="project", escalated=False)
+
+
+def _run(result, id="r1", **kw):
+    return AgentRun(id=id, task_id="t1", status="pr_open", result=result, **kw)
+
+
+def test_coding_pr_sentence_carries_the_spec_check_count():
+    run = _run({"criteria": GRADED})
+    assert _summary(_pr(), run, "CDN PoC") == f"Review the AI pull request for 'CDN PoC'{VERDICT}"
+    assert _summary(_pr("approved"), run, "CDN PoC") == (
+        f"Merge the approved AI pull request for 'CDN PoC'{VERDICT}"
+    )
+
+
+def test_ungraded_check_shows_the_note_then_nothing():
+    note = "Spec check unavailable (GROQ_API_KEY not configured)."
+    bare = "Review the AI pull request for 'CDN'"
+    ungraded = _run({"criteria": [], "spec_check_note": note})
+    assert _summary(_pr(), ungraded, "CDN") == f"{bare} — {note}"
+    assert _summary(_pr(), _run(None), "CDN") == bare  # a run from before #159
+    assert _summary(_pr(), None, "CDN") == bare  # the CSV export and the brief
+
+
+def test_only_a_true_met_counts():
+    rows = [{"met": True}, {"met": None}, {"met": False}, {}]
+    sentence = _summary(_pr(), _run({"criteria": rows}), "CDN")
+    assert sentence.endswith(" — spec check: 1 of 4 criteria met")
+
+
+class _Sess:
+    """Answers ``execute`` from a queue, one list per read — proposals, runs, (id, title) rows."""
+
+    def __init__(self, *reads):
+        self.reads = list(reads)
+
+    async def execute(self, stmt):
+        rows = self.reads.pop(0)
+
+        def all_():
+            return rows
+
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=all_), all=all_)
+
+
+def test_decision_items_hands_the_linked_run_to_the_sentence():
+    skipped = "Spec check skipped: the model graded 2 of 3 criteria."
+    runs = [
+        _run(
+            {"criteria": GRADED},
+            proposal_id="p1",
+            pr_url="https://github.com/acme/widgets/pull/492",
+        ),
+        _run({"criteria": [], "spec_check_note": skipped}, id="r2", proposal_id="p2"),
+    ]
+    db = _Sess([_pr()], [_pr("approved", id="p2")], runs, [("t1", "CDN PoC")])
+    items = asyncio.run(decision_items(db))
+    assert [i.summary for i in items] == [
+        f"Review the AI pull request for 'CDN PoC'{VERDICT}",
+        f"Merge the approved AI pull request for 'CDN PoC' — {skipped}",
+    ]
+    assert (items[0].run_id, items[0].run_status, items[0].pr_url) == (
+        "r1",
+        "pr_open",
+        "https://github.com/acme/widgets/pull/492",
+    )
+
+
+def test_chat_row_keeps_the_verdict_on_a_long_title():
+    title = (
+        "POC for CDN suggested solution — origin shield, per-region fallback tables and its tests"
+    )
+    summary = _summary(_pr(), _run({"criteria": GRADED}), title)
+    assert len(summary) == 155  # the old 120 cut showed the title alone and dropped the verdict
+    item = DecisionItem(
+        id="p1",
+        type="coding_pr",
+        state="pending_review",
+        scope="project",
+        escalated=False,
+        summary=summary,
+        created_at=_NOW,
+    )
+    assert _decision_row(item, _NOW) == f"PR {summary} · 0h #p1"

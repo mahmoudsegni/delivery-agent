@@ -54,14 +54,26 @@ class DecisionItem(BaseModel):
     repository: str | None = None
 
 
+def _spec_note(run: AgentRun | None) -> str:
+    """#159's verdict for the queue — " — spec check: 2 of 3 criteria met" — else the
+    run's own unavailable / skipped note, else '' (no run, nothing graded)."""
+    result = (run.result if run else None) or {}
+    criteria = result.get("criteria")
+    if criteria:
+        met = sum(1 for c in criteria if c.get("met") is True)
+        return f" — spec check: {met} of {len(criteria)} criteria met"
+    note = result.get("spec_check_note")
+    return f" — {note}" if note else ""
+
+
 def _summary(proposal: Proposal, run: AgentRun | None, task_title: str | None) -> str:
     """Short per-type human sentence: what is being decided here?"""
     content = proposal.content or {}
     title = task_title or content.get("task_title") or "a task"
     if proposal.type == "coding_pr":
         if proposal.state == "approved":
-            return f"Merge the approved AI pull request for '{title}'"
-        return f"Review the AI pull request for '{title}'"
+            return f"Merge the approved AI pull request for '{title}'{_spec_note(run)}"
+        return f"Review the AI pull request for '{title}'{_spec_note(run)}"
     if proposal.type == "autopilot_dispatch":
         return f"Autopilot wants to dispatch '{title}' to the coding agent"
     if proposal.type == "stale_blocker":
