@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { CalendarRange } from 'lucide-react';
 import { Modal } from '../../ui/Modal';
 import { Button } from '../../ui/Button';
-import { useCreateSprint, useSprints } from '../../hooks/useApi';
+import { useCreateSprint, useSprints, useUpdateSprint } from '../../hooks/useApi';
 import { errMsg } from '../../lib/helpers';
+import type { Sprint } from '../../types';
 
 // Sprints are always two weeks: the window spans 14 calendar days, so the end
 // date is start + 13 (inclusive). Matches the backend default in SprintCreate.
@@ -39,59 +40,69 @@ function suggestName(names: string[]): string {
 
 interface SprintFormModalProps {
   onClose: () => void;
+  /** Present = edit mode: fixes a name, a goal or a window; never the status. */
+  sprint?: Pick<Sprint, 'id' | 'name' | 'goal' | 'start_date' | 'end_date'>;
 }
 
-/** Authoring form for a sprint. Only the start date is chosen — every sprint
- *  is a fixed two-week iteration, so the end date is derived, not edited. */
-export function SprintFormModal({ onClose }: SprintFormModalProps) {
+/** Authoring form for a sprint. Creating: only the start date is chosen — every
+ *  sprint is a fixed two-week iteration, so the end date is derived. Editing: the
+ *  window is sent as read — a tracker milestone's due date is not start + 13. */
+export function SprintFormModal({ onClose, sprint }: SprintFormModalProps) {
   const { data: sprints = [] } = useSprints();
   const createSprint = useCreateSprint();
+  const updateSprint = useUpdateSprint();
 
   const suggestion = suggestName(sprints.map((s) => s.name));
-  // The suggestion tracks the loaded sprints until the user types their own.
-  const [typedName, setTypedName] = useState('');
-  const [touched, setTouched] = useState(false);
+  // The suggestion tracks the loaded sprints until the user types their own —
+  // or, editing, never: the sprint's real name must win.
+  const [typedName, setTypedName] = useState(sprint?.name ?? '');
+  const [touched, setTouched] = useState(!!sprint);
   const name = touched ? typedName : suggestion;
-  const [goal, setGoal] = useState('');
-  const [startDate, setStartDate] = useState(todayISO);
+  const [goal, setGoal] = useState(sprint?.goal ?? '');
+  const [startDate, setStartDate] = useState(sprint?.start_date ?? todayISO());
+  const [ownEnd, setOwnEnd] = useState(sprint?.end_date ?? '');
   const [error, setError] = useState<string | null>(null);
 
-  const endDate = startDate ? addDays(startDate, SPRINT_LENGTH_DAYS) : '';
-  const busy = createSprint.isPending;
+  const endDate = sprint ? ownEnd : startDate ? addDays(startDate, SPRINT_LENGTH_DAYS) : '';
+  const busy = (sprint ? updateSprint : createSprint).isPending;
 
   const submit = async () => {
     if (!name.trim()) { setError('Name is required'); return; }
     if (!startDate) { setError('Start date is required'); return; }
+    // Neither route checks the order — the form does.
+    if (sprint) {
+      if (!endDate) { setError('End date is required'); return; }
+      if (endDate < startDate) { setError('End date is before the start date'); return; }
+    }
     setError(null);
     try {
-      await createSprint.mutateAsync({
-        name: name.trim(),
-        goal: goal.trim() || null,
-        start_date: startDate,
-        end_date: endDate,
-      });
+      const body = { name: name.trim(), goal: goal.trim() || null, start_date: startDate, end_date: endDate };
+      if (sprint) await updateSprint.mutateAsync({ sprintId: sprint.id, body });
+      else await createSprint.mutateAsync(body);
       onClose();
     } catch (e) {
-      setError(errMsg(e, 'Failed to create sprint'));
+      setError(errMsg(e, sprint ? 'Failed to save sprint' : 'Failed to create sprint'));
     }
   };
 
   return (
     <Modal
-      title="New Sprint"
+      title={sprint ? 'Edit Sprint' : 'New Sprint'}
       onClose={onClose}
       width={480}
       footer={
         <>
-          <span className="modal-foot-hint">Starts in planning — activate it when the team kicks off</span>
+          <span className="modal-foot-hint">
+            {sprint ? 'The status stays — Set active / Complete sprint move it' : 'Starts in planning — activate it when the team kicks off'}
+          </span>
           <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button variant="primary" onClick={submit} disabled={busy || !name.trim()}>
-            {busy ? 'Creating…' : 'Create Sprint'}
+            {busy ? (sprint ? 'Saving…' : 'Creating…') : (sprint ? 'Save changes' : 'Create Sprint')}
           </Button>
         </>
       }
     >
-      <p className="form-modal-sub">Plan the next two-week iteration.</p>
+      <p className="form-modal-sub">{sprint ? 'Fix the name, the goal or the window.' : 'Plan the next two-week iteration.'}</p>
 
       {error && (
         <div className="alert alert-error" style={{ marginBottom: 16 }}>{error}</div>
@@ -128,13 +139,25 @@ export function SprintFormModal({ onClose }: SprintFormModalProps) {
         />
       </div>
 
+      {sprint && (
+        <div className="form-group">
+          <label className="form-label">End date</label>
+          <input
+            className="form-input"
+            type="date"
+            value={ownEnd}
+            onChange={(e) => setOwnEnd(e.target.value)}
+          />
+        </div>
+      )}
+
       {startDate && (
         <p style={{
           display: 'flex', alignItems: 'center', gap: 8,
           fontSize: 12.5, color: 'var(--ink-soft)', margin: '2px 0 0',
         }}>
           <CalendarRange size={15} strokeWidth={2.25} />
-          <span>Two-week sprint · {fmtDate(startDate)} → <strong>{fmtDate(endDate)}</strong></span>
+          <span>{sprint ? 'Window' : 'Two-week sprint'} · {fmtDate(startDate)} → <strong>{fmtDate(endDate)}</strong></span>
         </p>
       )}
     </Modal>

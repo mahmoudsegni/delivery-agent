@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { CalendarClock, RefreshCw } from 'lucide-react';
+import { CalendarClock, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import {
-  useBurndown, useForecast, useSnapshotSprint, useSprintDashboard, useSprints, useSprintDraft, useSprintLifecycle, useVelocity,
+  useBurndown, useDeleteSprint, useForecast, useSnapshotSprint, useSprintDashboard, useSprints, useSprintDraft, useSprintLifecycle, useVelocity,
 } from '../../hooks/useApi';
+import { SprintFormModal } from '../board/SprintFormModal';
 import { DRAFT_BUTTONS, draftAvailability, nextLifecycleAction } from '../../lib/draftActions';
 import { errMsg } from '../../lib/helpers';
 import { agentShareTrend } from '../../lib/agentShareTrend';
@@ -52,8 +53,11 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
   const snapshot = useSnapshotSprint();
   const draft = useSprintDraft();
   const lifecycle = useSprintLifecycle();
+  const del = useDeleteSprint();
   const [showAll, setShowAll] = useState(false);
   const [confirmComplete, setConfirmComplete] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const burndownSeries = useMemo(() => {
     // The forecast only becomes geometry when the Monte-Carlo run had real
@@ -191,8 +195,60 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
               {lifecycle.isPending ? 'Working…' : next.label}
             </Button>
           )}
+          <Button
+            variant="secondary"
+            icon={<Pencil size={14} strokeWidth={2.5} />}
+            onClick={() => setShowEdit(true)}
+          >
+            Edit sprint
+          </Button>
+          <Button
+            variant="ghost"
+            icon={<Trash2 size={14} strokeWidth={2.5} />}
+            onClick={() => setConfirmDelete(true)}
+          >
+            Delete
+          </Button>
         </div>
       </header>
+
+      {showEdit && (
+        // The dashboard response carries all five fields — no second lookup.
+        <SprintFormModal
+          sprint={{ id: dash.sprint_id, name: dash.name, goal: dash.goal, start_date: dash.start_date, end_date: dash.end_date }}
+          onClose={() => setShowEdit(false)}
+        />
+      )}
+
+      {confirmDelete && (
+        <Modal
+          title={`Delete ${dash.name}?`}
+          onClose={() => setConfirmDelete(false)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setConfirmDelete(false)}>Cancel</Button>
+              <Button
+                variant="danger"
+                disabled={del.isPending}
+                onClick={() => {
+                  setConfirmDelete(false);
+                  // The page may be pinned to this sprint (#156 pins on complete):
+                  // with null the dashboard resolves whichever sprint is active next.
+                  del.mutate(dash.sprint_id, { onSuccess: () => onSelectSprint(null) });
+                }}
+              >
+                {del.isPending ? 'Deleting…' : 'Delete sprint'}
+              </Button>
+            </>
+          }
+        >
+          <p>
+            {openItems > 0 && `Its ${openItems} open item${openItems === 1 ? '' : 's'} return${openItems === 1 ? 's' : ''} to the backlog with no sprint. `}
+            {dash.status === 'completed' && 'Its recorded velocity leaves the trend. '}
+            This cannot be undone.
+          </p>
+        </Modal>
+      )}
 
       {confirmComplete && (
         <Modal
@@ -227,8 +283,10 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
       )}
 
       <div className="content">
-        {lifecycle.isError && (
-          <div className="alert alert-error" style={{ marginBottom: 16 }}>{errMsg(lifecycle.error, 'Sprint update failed')}</div>
+        {(lifecycle.isError || del.isError) && (
+          <div className="alert alert-error" style={{ marginBottom: 16 }}>
+            {errMsg(del.error ?? lifecycle.error, 'Sprint update failed')}
+          </div>
         )}
         {draft.isError && (
           <div className="alert alert-error" style={{ marginBottom: 16 }}>{errMsg(draft.error, 'Draft failed')}</div>

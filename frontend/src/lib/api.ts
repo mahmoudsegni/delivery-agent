@@ -172,6 +172,19 @@ export async function sprintLifecycle(sprintId: string, action: SprintLifecycleA
   );
 }
 
+// PATCH / DELETE — the form's edit mode and the dashboard's Delete. Status is
+// never sent: the route refuses it (activate / complete own the status).
+export type SprintEdit = Pick<Sprint, 'name' | 'goal' | 'start_date' | 'end_date'>;
+
+export async function updateSprint(sprintId: string, body: SprintEdit): Promise<Sprint> {
+  return json<Sprint>(await apiFetch(`/api/v1/sprints/${sprintId}`, { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify(body) }));
+}
+
+export async function deleteSprint(sprintId: string): Promise<void> {
+  const res = await apiFetch(`/api/v1/sprints/${sprintId}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+}
+
 // ---- Features ----
 export async function getFeatures(streamId?: string): Promise<Feature[]> {
   const url = streamId ? `/api/v1/features?stream_id=${streamId}` : '/api/v1/features';

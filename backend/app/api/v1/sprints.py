@@ -106,7 +106,13 @@ async def update_sprint(
     data: SprintUpdate,
     db: AsyncSession = Depends(get_db),
 ) -> SprintResponse:
-    """Update a sprint."""
+    """Update a sprint — everything but the status."""
+    if data.status is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Status is not editable here — use activate or complete.",
+        )
+
     service = SprintService(db)
     try:
         sprint = await service.update_sprint(sprint_id, data)

@@ -5,11 +5,12 @@ import logging
 from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
+from app.models.confidence import ConfidenceSnapshot
 from app.models.proposal import Proposal
 from app.models.sprint import Sprint
 from app.models.standup import StandupRound
@@ -180,8 +181,16 @@ class SprintService:
         return sprint
 
     async def delete_sprint(self, sprint_id: UUID) -> None:
-        """Delete a sprint (unassigns all tasks first)."""
+        """Delete a sprint (its snapshots and task links go first)."""
         sprint = await self.get_sprint(sprint_id)
+
+        # confidence_snapshots.sprint_id is an FK with no cascade — the seeded
+        # sprints each carry one, so skipping this is a 500 on the real DB.
+        await self.db.execute(
+            delete(ConfidenceSnapshot).where(
+                ConfidenceSnapshot.sprint_id == str(sprint_id)
+            )
+        )
 
         # Unassign all tasks from this sprint
         await self.db.execute(

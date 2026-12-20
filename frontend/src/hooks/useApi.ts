@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import type { AskMessage, AutopilotUpdate, FeatureCreate, SprintCreate, TaskCreate, TaskUpdate } from '../types';
 import {
   listTasks, createTask, updateTask, syncTasks, listTeamMembers, listAbsences, createAbsence, createTeamAbsence, deleteAbsence, getSprints, createSprint,
-  sprintLifecycle,
+  sprintLifecycle, updateSprint, deleteSprint, type SprintEdit,
   getFeatures, createFeature, getCodingRepositories, createCodingRepository,
   createProposal, type CreateProposalBody, listProposals,
   getPortfolio, getStreams, getStream, approveProposal, rejectProposal,
@@ -106,6 +106,31 @@ export function useSprintLifecycle() {
       qc.invalidateQueries({ queryKey: dashboardKeys.all });
       qc.invalidateQueries({ queryKey: burndownKeys.all });
       qc.invalidateQueries({ queryKey: forecastKeys.all });
+    },
+  });
+}
+
+/** Edit name / goal / window — the dates feed the burndown and the forecast. */
+export function useUpdateSprint() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { sprintId: string; body: SprintEdit }) => updateSprint(v.sprintId, v.body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: sprintKeys.all });
+      qc.invalidateQueries({ queryKey: dashboardKeys.all });
+      qc.invalidateQueries({ queryKey: burndownKeys.all });
+      qc.invalidateQueries({ queryKey: forecastKeys.all });
+    },
+  });
+}
+
+export function useDeleteSprint() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => deleteSprint(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: sprintKeys.all });
+      qc.invalidateQueries({ queryKey: dashboardKeys.all });
     },
   });
 }
