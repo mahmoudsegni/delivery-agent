@@ -31,6 +31,7 @@ from app.models.standup import StandupEntry, StandupRound
 from app.models.stream import Stream
 from app.models.task import Task
 from app.models.team import TeamMember
+from app.services.coding_run_service import pr_proposal_for
 
 # (full name, short name used on tasks, team, role)
 MEMBERS = [
@@ -114,6 +115,33 @@ BLOCKER_IDS = {4109}
 # planning (unplanned-work share on the Investment tile). Every other sprint
 # task is backdated to before its sprint started.
 UNPLANNED_IDS = {4116: 2, 4117: 1, 4120: 3, 4115: 2, 4118: 3, 4119: 1}  # days ago
+
+# The pr_open CDN run's diff (task 4111): the provider table, the origin-shield
+# lookup and its test — the shape the mock agent hands back. The test file is
+# what makes "tests added/updated" an honest ✓ on the card.
+_CDN_DIFF = """\
+diff --git a/platform_lib/cdn/config.py b/platform_lib/cdn/config.py
+new file mode 100644
+--- /dev/null
++++ b/platform_lib/cdn/config.py
+@@ -0,0 +1,7 @@
++CDN_PROVIDERS = ("akamai", "cloudfront", "fastly")
++
++ORIGIN_SHIELD = {"emea": "frankfurt", "apac": "singapore", "default": "ashburn"}
++
++
++def origin_shield(region: str) -> str:
++    return ORIGIN_SHIELD.get(region.lower(), ORIGIN_SHIELD["default"])
+diff --git a/platform_lib/cdn/test_config.py b/platform_lib/cdn/test_config.py
+new file mode 100644
+--- /dev/null
++++ b/platform_lib/cdn/test_config.py
+@@ -0,0 +1,4 @@
++from platform_lib.cdn.config import origin_shield
++
++def test_origin_shield():
++    assert origin_shield("EMEA") == "frankfurt" and origin_shield("us") == "ashburn"
+"""
 
 # Features group tasks within a stream (the "what"). feature name -> external_ids.
 MESSAGING_FEATURES = {
@@ -462,6 +490,59 @@ async def seed(if_empty: bool = False) -> None:
             ),
         ]
         session.add_all(demo_runs)
+        # The PR awaiting review is a decision too: #159's card on the Proposals
+        # page and a row in every decision queue, built the way a green CI poll
+        # builds it — one shape, CodingRunService.pr_proposal_for's.
+        await session.flush()  # run ids first: the proposal's content names one
+        cdn_run = demo_runs[-1]
+        cdn_run.spec = {
+            "task_id": cdn_task.id,
+            "summary": f"Implement: {cdn_task.title}",
+            "acceptance": [
+                f"{cdn_task.title} behaves as described",
+                "tests added/updated",
+                "CI green",
+            ],
+            "target_dirs": ["platform_lib/cdn"],
+            "include_tests": True,
+            "notes": cdn_task.description,
+        }
+        cdn_run.result = {
+            "summary": (
+                "PoC step 1 for the CDN spike: the provider table and the "
+                "origin-shield lookup, with a test. The TTFB measurement over "
+                "the top 20 routes is the next commit."
+            ),
+            "diff": _CDN_DIFF,
+            "diff_lines": sum(
+                1
+                for ln in _CDN_DIFF.splitlines()
+                if ln.startswith("+") and not ln.startswith("+++")
+            ),
+            "criteria": [
+                {
+                    "text": cdn_run.spec["acceptance"][0],
+                    "met": True,
+                    "note": "The provider table and the origin-shield lookup the spike "
+                    "needs are both in the diff.",
+                },
+                {
+                    "text": cdn_run.spec["acceptance"][1],
+                    "met": True,
+                    "note": "test_origin_shield() asserts the emea mapping and the ashburn default.",
+                },
+                {
+                    "text": cdn_run.spec["acceptance"][2],
+                    "met": None,
+                    "note": "A pipeline result is not in the diff; the CI poll decides.",
+                },
+            ],
+            "spec_check_note": None,
+        }
+        cdn_proposal = pr_proposal_for(cdn_run)
+        session.add(cdn_proposal)
+        await session.flush()
+        cdn_run.proposal_id = cdn_proposal.id
 
         # LLM ledger so the usage strip reads real (tokens + latency).
         llm_calls = [

@@ -48,6 +48,33 @@ def _diff_paths(diff: str) -> list[str]:
     ]
 
 
+def pr_proposal_for(run: AgentRun) -> Proposal:
+    """The pending_review Proposal a green run opens — the one shape for the
+    service and the demo seed; the Proposals page's card reads these keys."""
+    result = run.result or {}
+    content = {
+        "run_id": run.id,
+        "task_id": run.task_id,
+        "pr_id": run.pr_id,
+        "pr_url": run.pr_url,
+        "branch": run.branch_name,
+        "diff_summary": result.get("summary"),
+        "diff": result.get("diff"),
+        "diff_lines": result.get("diff_lines"),
+        "criteria": result.get("criteria"),
+        "spec_check_note": result.get("spec_check_note"),
+        "spec": run.spec,
+    }
+    return Proposal(
+        type="coding_pr",
+        state="pending_review",
+        content=content,
+        reasoning=(run.spec or {}).get("summary") or "Coding-agent pull request.",
+        confidence="medium",
+        created_by_agent="coding-agent",
+    )
+
+
 class CodingRunService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -262,43 +289,21 @@ class CodingRunService:
 
     async def register_proposal(self, run: AgentRun) -> Proposal:
         """Create/refresh the coding_pr Proposal — ONLY called on green CI (idempotent)."""
-        result = run.result or {}
-        content = {
-            "run_id": run.id,
-            "task_id": run.task_id,
-            "pr_id": run.pr_id,
-            "pr_url": run.pr_url,
-            "branch": run.branch_name,
-            "diff_summary": result.get("summary"),
-            "diff": result.get("diff"),
-            "diff_lines": result.get("diff_lines"),
-            "criteria": result.get("criteria"),
-            "spec_check_note": result.get("spec_check_note"),
-            "spec": run.spec,
-        }
-        reasoning = (run.spec or {}).get("summary") or "Coding-agent pull request."
+        fresh = pr_proposal_for(run)
         if run.proposal_id:
             res = await self.db.execute(select(Proposal).where(Proposal.id == run.proposal_id))
             proposal = res.scalar_one_or_none()
             if proposal is not None:
-                proposal.content = content
-                proposal.reasoning = reasoning
+                proposal.content = fresh.content
+                proposal.reasoning = fresh.reasoning
                 proposal.state = "pending_review"
                 await self.db.flush()
                 return proposal
-        proposal = Proposal(
-            type="coding_pr",
-            state="pending_review",
-            content=content,
-            reasoning=reasoning,
-            confidence="medium",
-            created_by_agent="coding-agent",
-        )
-        self.db.add(proposal)
+        self.db.add(fresh)
         await self.db.flush()
-        run.proposal_id = proposal.id
+        run.proposal_id = fresh.id
         await self.db.flush()
-        return proposal
+        return fresh
 
     async def do_revise(self, run: AgentRun, comment: str) -> AgentRunResult:
         # Bound the loop: both an iteration cap AND a cost ceiling (criterion C).

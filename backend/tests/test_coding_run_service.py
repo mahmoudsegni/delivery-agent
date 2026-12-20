@@ -25,7 +25,7 @@ from app.integrations.coding_agent import (
 from app.models.agent_run import AgentRun
 from app.models.proposal import Proposal
 from app.models.task import Task
-from app.services.coding_run_service import CodingRunService, _diff_paths
+from app.services.coding_run_service import CodingRunService, _diff_paths, pr_proposal_for
 from app.services.run_event_service import RunEventRecorder
 
 SPEC = AgentSpec(task_id="t-1", summary="Implement: hold-status flag", target_dirs=["backend/app"])
@@ -299,6 +299,12 @@ async def test_register_proposal_refreshes_the_existing_one(svc):
     assert existing.reasoning == SPEC.summary
     assert existing.content["spec"] == SPEC.model_dump()
     assert svc.db.added == []
+
+
+def test_pr_proposal_for_a_bare_run_reads_a_default_reasoning():
+    # no spec, no result: the guards hold and the queue still gets a sentence
+    fresh = pr_proposal_for(_run())
+    assert (fresh.reasoning, fresh.content["task_id"]) == ("Coding-agent pull request.", "t-1")
 
 
 # ---- merge -------------------------------------------------------------------
