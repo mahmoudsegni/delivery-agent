@@ -11,6 +11,7 @@ first within a rank.
 import csv
 import io
 import logging
+from collections.abc import Sequence
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Response
@@ -137,6 +138,36 @@ async def export_decisions_csv(db: AsyncSession = Depends(get_db)) -> Response:
     )
 
 
+async def linked_runs(db: AsyncSession, proposals: Sequence[Proposal]) -> dict[str, AgentRun]:
+    """The runs behind proposals, keyed by ``proposal_id`` — the row that carries
+    #159's verdict. One query, no per-row reads; the queue, the brief and the chat
+    echo all read the same map. Nothing to look up → no statement."""
+    if not proposals:
+        return {}
+    result = await db.execute(
+        select(AgentRun).where(AgentRun.proposal_id.in_([p.id for p in proposals]))
+    )
+    return {r.proposal_id: r for r in result.scalars().all() if r.proposal_id}
+
+
+def _task_id(proposal: Proposal, run: AgentRun | None) -> str | None:
+    """The task a proposal points at: its content first, else its linked run."""
+    task_id = (proposal.content or {}).get("task_id") or (run.task_id if run else None)
+    return str(task_id) if task_id else None
+
+
+async def task_titles(
+    db: AsyncSession, proposals: Sequence[Proposal], runs: dict[str, AgentRun]
+) -> dict[str, str]:
+    """Titles of the tasks the proposals point at (``_task_id``), by task id. One
+    query; nothing to look up → no statement."""
+    task_ids = {t for p in proposals if (t := _task_id(p, runs.get(p.id)))}
+    if not task_ids:
+        return {}
+    result = await db.execute(select(Task.id, Task.title).where(Task.id.in_(task_ids)))
+    return {row[0]: row[1] for row in result.all()}
+
+
 async def decision_items(db: AsyncSession) -> list[DecisionItem]:
     """The unified executive decision queue (see module docstring for the set).
 
@@ -167,32 +198,16 @@ async def decision_items(db: AsyncSession) -> list[DecisionItem]:
     if not proposals:
         return []
 
-    # Batch-join linked runs (by proposal_id) and task titles (by the task the
-    # proposal content — or its run — points at). No per-row queries.
-    runs_result = await db.execute(
-        select(AgentRun).where(AgentRun.proposal_id.in_([p.id for p in proposals]))
-    )
-    runs_by_proposal = {r.proposal_id: r for r in runs_result.scalars().all()}
-
-    task_ids: set[str] = set()
-    for proposal in proposals:
-        run = runs_by_proposal.get(proposal.id)
-        task_id = (proposal.content or {}).get("task_id") or (run.task_id if run else None)
-        if task_id:
-            task_ids.add(str(task_id))
-    titles: dict[str, str] = {}
-    if task_ids:
-        titles_result = await db.execute(
-            select(Task.id, Task.title).where(Task.id.in_(task_ids))
-        )
-        titles = {row[0]: row[1] for row in titles_result.all()}
+    # Batch-join linked runs and task titles (by the task the proposal content —
+    # or its run — points at). No per-row queries.
+    runs_by_proposal = await linked_runs(db, proposals)
+    titles = await task_titles(db, proposals, runs_by_proposal)
 
     items: list[DecisionItem] = []
     for proposal in proposals:
         run = runs_by_proposal.get(proposal.id)
         content = proposal.content or {}
-        task_id = content.get("task_id") or (run.task_id if run else None)
-        task_id = str(task_id) if task_id else None
+        task_id = _task_id(proposal, run)
         task_title = titles.get(task_id) if task_id else None
         items.append(
             DecisionItem(

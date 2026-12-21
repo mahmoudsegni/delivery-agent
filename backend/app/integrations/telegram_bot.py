@@ -27,7 +27,7 @@ from uuid import UUID
 from sqlalchemy import String, cast, select
 
 from app.api.v1.agent import _DECISION_INVALIDATION
-from app.api.v1.exec import _summary
+from app.api.v1.exec import _summary, _task_id, linked_runs, task_titles
 from app.config import settings
 from app.integrations import standup_state
 from app.integrations.commands import READ_COMMANDS, run_command
@@ -121,7 +121,12 @@ async def decide_from_chat(session, text: str, command: str, reviewer: str) -> s
         return f"No pending proposal #{short} — run /decisions"
     if len(rows) > 1:
         return f"Ambiguous #{short} — use more characters"
-    summary = _summary(rows[0], None, None)  # the sentence /decisions showed
+    runs = await linked_runs(session, rows)
+    titles = await task_titles(session, rows, runs)
+    run = runs.get(rows[0].id)
+    task_id = _task_id(rows[0], run)
+    # The sentence /decisions showed.
+    summary = _summary(rows[0], run, titles.get(task_id) if task_id else None)
     proposal = await apply_decision(
         session, UUID(rows[0].id), approve=action == "approve", reason=reason, reviewer=reviewer
     )

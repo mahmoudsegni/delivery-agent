@@ -16,6 +16,7 @@ from app.api.v1.exec import DecisionItem
 from app.config import settings
 from app.integrations import commands, standup_state, telegram_bot
 from app.integrations.telegram_bot import handle_update
+from app.models.agent_run import AgentRun
 from app.models.brief import Brief
 from app.models.confidence import ConfidenceSnapshot
 from app.models.llm_call import LLMCall
@@ -1201,13 +1202,18 @@ def _pending(i=1) -> Proposal:
     )
 
 
-def _session_returning(rows):
+def _session_returning(rows, runs=(), titles=()):
+    """The pending-proposal read answers ``rows``, then the linked runs, then the
+    task titles (the echo's two joins); the last answer repeats."""
+
+    reads = [list(rows), list(runs), list(titles)]
+
     class _Result:
         def scalars(self):
             return self
 
         def all(self):
-            return rows
+            return reads.pop(0) if len(reads) > 1 else reads[0]
 
     return SimpleNamespace(execute=lambda stmt: _async(_Result()))
 
@@ -1216,7 +1222,7 @@ def _db_guard(stmt):
     raise AssertionError("this path must not reach the DB")
 
 
-async def _run_decide(monkeypatch, text, rows, *, member=True, result=None):
+async def _run_decide(monkeypatch, text, rows, *, member=True, result=None, runs=(), titles=()):
     calls, published = [], []
 
     async def _apply(session, proposal_id, *, approve, reason, reviewer):
@@ -1231,9 +1237,38 @@ async def _run_decide(monkeypatch, text, rows, *, member=True, result=None):
     if result is not None:
         rows[0].execution_result = result
     client, _ = await _run(
-        monkeypatch, text, member=member, session=_session_returning(rows)
+        monkeypatch, text, member=member, session=_session_returning(rows, runs, titles)
     )
     return client.sent[0][1], calls, published
+
+
+async def test_approve_from_chat_echoes_the_queue_sentence_with_the_verdict(monkeypatch):
+    pr = _pending()
+    pr.type = "coding_pr"
+    run = AgentRun(
+        id="r1",
+        task_id="t1",
+        status="pr_open",
+        proposal_id=pr.id,
+        result={
+            "criteria": [
+                {"met": True, "note": ""},
+                {"met": True, "note": ""},
+                {"met": None, "note": "only the pipeline can show it"},
+            ]
+        },
+    )
+    reply, calls, _ = await _run_decide(
+        monkeypatch, "/approve 00000001", [pr], runs=[run], titles=[("t1", "CDN PoC")]
+    )
+    assert (
+        reply == "✅ Approved #00000001 — Review the AI pull request for 'CDN PoC'"
+        " — spec check: 2 of 3 criteria met"
+    )
+    assert calls == [dict(approve=True, reason="", reviewer="Sarah Chen")]
+    # A coding PR from before #159 (no run, no title) echoes the bare sentence.
+    reply, _, _ = await _run_decide(monkeypatch, "/approve 00000001", [pr])
+    assert reply == "✅ Approved #00000001 — Review the AI pull request for 'a task'"
 
 
 async def test_approve_from_chat_applies_decision_and_publishes(monkeypatch):

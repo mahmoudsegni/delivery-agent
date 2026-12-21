@@ -8,8 +8,11 @@ are the rest of ``assemble_snapshot``'s collaborators.
 
 from datetime import date, datetime, timedelta, timezone
 
+from sqlalchemy.dialects import postgresql
+
 import app.services.brief_service as brief_service_module
 from app.agents.tools import DatabaseTools
+from app.models.agent_run import AgentRun
 from app.models.member_absence import MemberAbsence
 from app.models.proposal import Proposal
 from app.schemas.dashboard import InvestmentProfileResponse
@@ -202,7 +205,7 @@ async def test_decided_last_day_lists_what_was_decided_and_by_whom():
         _decided_proposal(),
         _decided_proposal(state="rejected", type="task_assignment", reviewed_by=None, reasoning=None),
     ]
-    db = FakeDB([FakeResult(rows)])
+    db = FakeDB([FakeResult(rows), FakeResult([])])
     out = await BriefService(db).decided_last_day()
     assert [d["decision"] for d in out] == ["approved", "rejected"]
     assert out[0] == {
@@ -212,7 +215,58 @@ async def test_decided_last_day_lists_what_was_decided_and_by_whom():
         "summary": "Scope creep in Sprint 2403 is at 21%.",
     }
     assert out[1]["by"] is None and out[1]["summary"] == "Task assignment"  # no reasoning → type
-    assert db._results == []  # exactly one query
+    assert db._results == []  # exactly two queries: the proposals, their linked runs
+
+
+_GRADED = [
+    {"text": "Endpoint behaves as described", "met": True, "note": ""},
+    {"text": "Tests added/updated", "met": True, "note": ""},
+    {"text": "CI green", "met": None, "note": "only the pipeline can show it"},
+]
+_VERDICT = " — spec check: 2 of 3 criteria met"
+
+
+class _CaptureDB(FakeDB):
+    """FakeDB that also keeps every statement, compiled to SQL for the pins."""
+
+    def __init__(self, results):
+        super().__init__(results)
+        self.queries: list[str] = []
+
+    async def execute(self, query):
+        self.queries.append(
+            str(query.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+        )
+        return await super().execute(query)
+
+
+async def test_decided_last_day_carries_the_verdict_and_the_ticket_of_an_approved_pr():
+    pr = _decided_proposal(type="coding_pr", id="p1", reasoning=None)
+    # No task_id in the content: the title comes through the run's.
+    run = AgentRun(
+        id="r1", task_id="t1", status="merged", proposal_id="p1", result={"criteria": _GRADED}
+    )
+    db = FakeDB([FakeResult([pr]), FakeResult([run]), FakeResult([("t1", "CDN PoC")])])
+    out = await BriefService(db).decided_last_day()
+    assert out[0]["summary"] == f"Merge the approved AI pull request for 'CDN PoC'{_VERDICT}"
+    assert db._results == []  # three queries: the proposals, their runs, the titles
+
+
+async def test_pending_decisions_hands_the_linked_runs_and_titles_to_the_oldest_rows():
+    pr = _pending(30, id="p1", type="coding_pr", reasoning=None)
+    pr.content = {"task_id": "t1"}  # the content's task id wins over the run's
+    plain = _pending(2, id="p2")  # a scope cut has no run and no task: its sentence is unchanged
+    run = AgentRun(
+        id="r1", task_id="other", status="pr_open", proposal_id="p1", result={"criteria": _GRADED}
+    )
+    db = _CaptureDB([FakeResult([pr, plain]), FakeResult([run]), FakeResult([("t1", "CDN PoC")])])
+    out = await BriefService(db).pending_decisions()
+    assert out["counts"] == {"coding_pr": 1, "scope_cut": 1}
+    assert out["oldest"][0]["summary"] == f"Review the AI pull request for 'CDN PoC'{_VERDICT}"
+    assert out["oldest"][1]["summary"] == "Sprint 2405 unplanned share is 24%."
+    assert "agent_runs.proposal_id IN ('p1', 'p2')" in db.queries[1]
+    assert "tasks.id IN ('t1')" in db.queries[2]  # only the task the coding PR names
+    assert db._results == []  # exactly three queries
 
 
 def test_prompt_asks_for_the_decided_section():

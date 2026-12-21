@@ -1,16 +1,26 @@
-"""Pure tests for the decision queue's coding_pr sentence (issue #160).
+"""Pure tests for the decision queue's coding_pr sentence (issue #160) and the
+run / title joins the queue, the brief and the chat echo share (issue #166).
 
 No network, no DB: ``_summary`` runs on detached ``Proposal`` / ``AgentRun`` rows
-built by hand, and the one case through the real ``decision_items`` feeds a
-session that answers its reads from a queue (pending, approved-open, runs,
-titles — in that order).
+built by hand, and the cases through ``linked_runs`` / ``task_titles`` and the
+real ``decision_items`` feed a session that answers its reads from a queue
+(pending, approved-open, runs, titles — in that order).
 """
 
 import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from app.api.v1.exec import DecisionItem, _summary, decision_items
+from sqlalchemy.dialects import postgresql
+
+from app.api.v1.exec import (
+    DecisionItem,
+    _summary,
+    _task_id,
+    decision_items,
+    linked_runs,
+    task_titles,
+)
 from app.integrations.commands import _decision_row
 from app.models.agent_run import AgentRun
 from app.models.proposal import Proposal
@@ -62,14 +72,43 @@ class _Sess:
 
     def __init__(self, *reads):
         self.reads = list(reads)
+        self.stmts = []
 
     async def execute(self, stmt):
+        self.stmts.append(stmt)
         rows = self.reads.pop(0)
 
         def all_():
             return rows
 
         return SimpleNamespace(scalars=lambda: SimpleNamespace(all=all_), all=all_)
+
+
+def _sql(stmt) -> str:
+    return str(stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+
+
+async def test_linked_runs_is_one_statement_or_none():
+    run = _run({"criteria": GRADED}, proposal_id="p1")
+    db = _Sess([run])
+    assert await linked_runs(db, [_pr()]) == {"p1": run}
+    assert "agent_runs.proposal_id IN ('p1')" in _sql(db.stmts[0])
+    assert await linked_runs(db, []) == {}  # nothing to look up → no statement
+    assert db.reads == [] and len(db.stmts) == 1
+
+
+async def test_task_titles_follows_the_content_then_the_run():
+    run = _run({"criteria": GRADED}, proposal_id="p1")  # task_id "t1"
+    with_content = _pr()
+    with_content.content = {"task_id": "t9"}
+    assert _task_id(with_content, run) == "t9"
+    assert _task_id(_pr(), run) == "t1"
+    assert _task_id(_pr(), None) is None
+    db = _Sess([("t9", "Content wins")])
+    assert await task_titles(db, [with_content], {"p1": run}) == {"t9": "Content wins"}
+    assert "tasks.id IN ('t9')" in _sql(db.stmts[0])
+    assert await task_titles(db, [_pr()], {}) == {}  # nothing to look up → no statement
+    assert db.reads == [] and len(db.stmts) == 1
 
 
 def test_decision_items_hands_the_linked_run_to_the_sentence():

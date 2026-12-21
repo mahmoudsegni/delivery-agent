@@ -11,6 +11,7 @@ import json
 import logging
 import re
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -18,8 +19,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.tools import DatabaseTools
-from app.api.v1.exec import _DECIDED, _summary
+from app.api.v1.exec import _DECIDED, _summary, _task_id, linked_runs, task_titles
 from app.config import team_today
+from app.models.agent_run import AgentRun
 from app.models.brief import Brief
 from app.models.member_absence import MemberAbsence
 from app.models.proposal import Proposal
@@ -54,18 +56,31 @@ _OLDEST_SHOWN = 5
 _OUT_WINDOW_DAYS = 7
 
 
-def pending_summary(proposals, now: datetime | None = None) -> dict[str, Any]:
-    """Pure: pending proposals → per-type counts, >24h count, oldest few."""
+def pending_summary(
+    proposals: Sequence[Proposal],
+    now: datetime | None = None,
+    runs_by_proposal: Mapping[str, AgentRun] | None = None,
+    titles: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Pure: pending proposals → per-type counts, >24h count, oldest few.
+
+    ``runs_by_proposal`` (``linked_runs``) hands #159's verdict to the coding_pr
+    sentences and ``titles`` (``task_titles``) the ticket's name — the queue's
+    sentence; without them the rows read as they did before.
+    """
     now = now or datetime.now(timezone.utc)
+    runs, titles = runs_by_proposal or {}, titles or {}
     rows: list[dict[str, Any]] = []
     for p in proposals:
+        run = runs.get(p.id)
+        task_id = _task_id(p, run)
         created_at = p.created_at
         if created_at.tzinfo is None:  # naive driver (SQLite) is UTC
             created_at = created_at.replace(tzinfo=timezone.utc)
         rows.append(
             {
                 "type": p.type,
-                "summary": _summary(p, None, None),
+                "summary": _summary(p, run, titles.get(task_id) if task_id else None),
                 "age_hours": int((now - created_at).total_seconds() // 3600),
                 "escalated": bool(p.escalated),
             }
@@ -105,7 +120,11 @@ class BriefService:
             .where(Proposal.state == "pending_review")
             .order_by(Proposal.created_at)
         )
-        return pending_summary(result.scalars().all())
+        proposals = result.scalars().all()
+        runs = await linked_runs(self.db, proposals)
+        return pending_summary(
+            proposals, runs_by_proposal=runs, titles=await task_titles(self.db, proposals, runs)
+        )
 
     async def decided_last_day(self) -> list[dict[str, Any]]:
         """Decided since yesterday — closes the loop ``pending_proposals`` opens.
@@ -119,10 +138,22 @@ class BriefService:
             .order_by(Proposal.reviewed_at.desc())
             .limit(10)
         )
-        return [
-            {"decision": p.state, "type": p.type, "by": p.reviewed_by, "summary": _summary(p, None, None)}
-            for p in result.scalars().all()
-        ]
+        proposals = result.scalars().all()
+        runs = await linked_runs(self.db, proposals)
+        titles = await task_titles(self.db, proposals, runs)
+        out: list[dict[str, Any]] = []
+        for p in proposals:
+            run = runs.get(p.id)
+            task_id = _task_id(p, run)
+            out.append(
+                {
+                    "decision": p.state,
+                    "type": p.type,
+                    "by": p.reviewed_by,
+                    "summary": _summary(p, run, titles.get(task_id) if task_id else None),
+                }
+            )
+        return out
 
     async def scope_creep(self) -> dict[str, Any]:
         inv = await DashboardService(self.db).investment_profile()
