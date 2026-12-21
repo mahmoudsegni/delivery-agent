@@ -8,6 +8,7 @@ the human review of the PR; merge is the explicit, deliberate act that lands it
 import logging
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 
 class DispatchRequest(BaseModel):
-    task_id: str
+    task_id: UUID
     # Target repo (name or URL) for this run; None falls back to the configured
     # default repo on the adapter.
     repository: str | None = None
@@ -86,8 +87,9 @@ class AgentRunResponse(BaseModel):
         )
 
 
-async def _load(db: AsyncSession, run_id: str) -> AgentRun:
-    res = await db.execute(select(AgentRun).where(AgentRun.id == run_id))
+async def _load(db: AsyncSession, run_id: UUID) -> AgentRun:
+    # UUID(as_uuid=False) columns hold strings in Python: the key is the str form
+    res = await db.execute(select(AgentRun).where(AgentRun.id == str(run_id)))
     run = res.scalar_one_or_none()
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
@@ -98,11 +100,11 @@ async def _load(db: AsyncSession, run_id: str) -> AgentRun:
 async def dispatch(req: DispatchRequest, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """Hand a task to the coding agent (called when the form picks '🤖 AI Agent')."""
     svc = CodingRunService(db)
-    existing = await svc.get_run_for_task(req.task_id)
+    existing = await svc.get_run_for_task(str(req.task_id))
     # An in-flight run is returned as-is; a terminal-failed one can be retried.
     if existing is not None and existing.status not in ("failed", "ci_failed"):
         return {"run_id": existing.id, "status": existing.status}
-    run = await svc.create_run(req.task_id, repository=req.repository)
+    run = await svc.create_run(str(req.task_id), repository=req.repository)
     run.status = "dispatched"
     run.error = None
     await db.commit()
@@ -171,16 +173,16 @@ async def list_runs(
 
 @router.get("/runs/{task_id}", response_model=AgentRunResponse | None)
 async def get_run_for_task(
-    task_id: str, db: AsyncSession = Depends(get_db)
+    task_id: UUID, db: AsyncSession = Depends(get_db)
 ) -> AgentRunResponse | None:
     svc = CodingRunService(db)
-    run = await svc.get_run_for_task(task_id)
+    run = await svc.get_run_for_task(str(task_id))
     return AgentRunResponse.of(run) if run else None
 
 
 @router.get("/runs/{run_id}/events")
 async def list_run_events(
-    run_id: str, after_seq: int = 0, db: AsyncSession = Depends(get_db)
+    run_id: UUID, after_seq: int = 0, db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
     """Progress events for a run, incrementally: pass the last seen ``seq`` as
     ``after_seq`` and only newer events come back. ``run_status`` rides along
@@ -188,7 +190,7 @@ async def list_run_events(
     run = await _load(db, run_id)
     res = await db.execute(
         select(AgentRunEvent)
-        .where(AgentRunEvent.run_id == run_id, AgentRunEvent.seq > after_seq)
+        .where(AgentRunEvent.run_id == run.id, AgentRunEvent.seq > after_seq)
         .order_by(AgentRunEvent.seq)
     )
     events = res.scalars().all()
@@ -208,21 +210,21 @@ async def list_run_events(
 
 
 @router.post("/runs/{run_id}/merge", status_code=status.HTTP_202_ACCEPTED)
-async def merge_run(run_id: str, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def merge_run(run_id: UUID, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     run = await _load(db, run_id)
     if run.status != "pr_open":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Run is not mergeable in status '{run.status}'.",
         )
-    merge_coding_run.delay(run_id)
-    return {"run_id": run_id, "status": "merging"}
+    merge_coding_run.delay(run.id)  # the loaded run's str key — a UUID object is not JSON for the broker
+    return {"run_id": run.id, "status": "merging"}
 
 
 @router.post("/runs/{run_id}/revise", status_code=status.HTTP_202_ACCEPTED)
 async def revise_run(
-    run_id: str, req: ReviseRequest, db: AsyncSession = Depends(get_db)
+    run_id: UUID, req: ReviseRequest, db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
-    await _load(db, run_id)  # 404 check only; Celery task re-loads it
-    revise_coding_run.delay(run_id, req.comment)
-    return {"run_id": run_id, "status": "revising"}
+    run = await _load(db, run_id)  # 404 check only; Celery task re-loads it
+    revise_coding_run.delay(run.id, req.comment)
+    return {"run_id": run.id, "status": "revising"}
