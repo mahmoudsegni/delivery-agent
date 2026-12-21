@@ -54,7 +54,7 @@ Telegram.
 
 ## Demo
 
-**[1-minute video](https://github.com/mahmoudsegni/delivery-agent/releases/download/v0.2.0/delivery-agent-demo.mp4)** — the whole product in one loop: the agent drafts a sprint and ships code end-to-end, every action lands as a proposal, and nothing touches your tracker until you click Approve. Works with Azure DevOps / TFS, Jira, GitHub and Linear.
+**[1-minute video](https://github.com/mahmoudsegni/delivery-agent/releases/download/v0.2.0/delivery-agent-demo.mp4)** — the whole product in one loop: the agent drafts a sprint and ships code end-to-end, every action lands as a proposal, and nothing touches your tracker until you click Approve. Works with Azure DevOps / TFS, Jira, GitHub, Linear and GitLab.
 
 ## Screenshots
 
@@ -176,6 +176,7 @@ contract; `factory.py` picks the implementation from `INTEGRATION_PROVIDER`):
 | `github` | ✅ built | GitHub Issues; board columns via `board:*` labels, sprints = milestones |
 | `jira` | ✅ read + write | REST v3, status categories + review override, fixVersion = sprint; writes = fields PUT + transitions (PUSH_ENABLED), 410 → POST /search/jql |
 | `linear` | ✅ read + write | GraphQL API, state types + review override, cycle = sprint, estimate = story points; writes = issueCreate/issueUpdate via resolved team + workflow state (PUSH_ENABLED) |
+| `gitlab` | ✅ read | Issues (REST v4, gitlab.com or self-managed); board columns via `board:*` labels, sprints = milestones with real start/due dates, `weight` = story points; writes refused (follow-up) |
 
 Adding one is implementing 5 async methods + 2 optional ones; `github_task_provider.py`
 (~300 lines) is the reference. All providers honor `PUSH_ENABLED=false` as a hard

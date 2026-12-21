@@ -55,6 +55,7 @@ def test_the_providers_and_guardrails_are_in_the_shared_anchor():
         "GITHUB_TOKEN",
         "JIRA_URL",
         "LINEAR_API_KEY",
+        "GITLAB_TOKEN",
         "CODING_AGENT_COST_CEILING",
         "REQUIRE_TESTS",
         "DEEP_AGENT_MODEL",

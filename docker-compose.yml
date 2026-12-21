@@ -36,7 +36,7 @@ x-backend-env: &backend-env
   TFS_SYNC_INTERVAL: ${TFS_SYNC_INTERVAL:-300}
   TFS_DUMP_DIR: ${TFS_DUMP_DIR:-/dump}
   TFS_WEBHOOK_SECRET: ${TFS_WEBHOOK_SECRET:-}
-  # Tracker providers: GitHub Issues / Jira / Linear (README Integrations table)
+  # Tracker providers: GitHub Issues / Jira / Linear / GitLab (README Integrations table)
   GITHUB_REPO: ${GITHUB_REPO:-}
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}
   GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
@@ -50,6 +50,9 @@ x-backend-env: &backend-env
   LINEAR_TEAM_KEY: ${LINEAR_TEAM_KEY:-}
   LINEAR_REVIEW_STATUSES: ${LINEAR_REVIEW_STATUSES:-In Review,Review,Code Review}
   LINEAR_WEBHOOK_SECRET: ${LINEAR_WEBHOOK_SECRET:-}
+  GITLAB_URL: ${GITLAB_URL:-https://gitlab.com}
+  GITLAB_PROJECT: ${GITLAB_PROJECT:-}
+  GITLAB_TOKEN: ${GITLAB_TOKEN:-}
   # Periodic external-task auto-sync. Off by default (the mock provider
   # floods the DB). Set TASK_SYNC_ENABLED=true to schedule the pull.
   TASK_SYNC_ENABLED: ${TASK_SYNC_ENABLED:-false}

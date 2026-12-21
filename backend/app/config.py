@@ -153,6 +153,11 @@ class Settings(BaseSettings):
     # an instant backlog sync. Signing secret = the webhook's detail page.
     linear_webhook_secret: str = ""
 
+    # GitLab (INTEGRATION_PROVIDER=gitlab) — gitlab.com or self-managed; read side for now
+    gitlab_url: str = "https://gitlab.com"   # instance root; the provider appends /api/v4
+    gitlab_project: str = ""                 # "group/project" or a numeric project id
+    gitlab_token: str = ""                   # personal / project access token, read_api scope
+
     tfs_sync_interval: int = 300  # periodic pull interval (seconds)
     # Whether the periodic beat job auto-pulls from the external task provider.
     # OFF by default: the mock provider mints a fresh external_id each run, so a

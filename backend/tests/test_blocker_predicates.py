@@ -50,3 +50,14 @@ def test_work_item_url_needs_configured_tfs(monkeypatch):
     monkeypatch.setattr(settings, "tfs_url", "https://tfs/Northwind")
     monkeypatch.setattr(settings, "tfs_project", "Retail Platform")
     assert work_item_url(t) == "https://tfs/Northwind/Retail%20Platform/_workitems/edit/4118"
+
+
+def test_gitlab_rows_link_to_the_issue(monkeypatch):
+    t = task(external_id="42", source="gitlab")
+    monkeypatch.setattr(settings, "tfs_url", "")
+    monkeypatch.setattr(settings, "gitlab_url", "https://gitlab.example.com/")
+    assert work_item_url(t) is None  # no project configured
+    monkeypatch.setattr(settings, "gitlab_project", "acme/payments")
+    assert work_item_url(t) == "https://gitlab.example.com/acme/payments/-/issues/42"
+    assert work_item_url(task(source="gitlab")) is None  # no external id
+    assert work_item_url(task(external_id="42", source="tfs")) is None  # not GitLab's row

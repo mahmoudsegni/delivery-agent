@@ -52,8 +52,15 @@ _DRAFT_CAP = 5  # Backlog drafts per proposal: the unrefined items, top ones fir
 # Small helpers
 # ----------------------------------------------------------------------
 def work_item_url(task: Task) -> str | None:
-    """Deep link to the work item in Azure DevOps (None for local tasks)."""
-    if not (task.external_id and settings.tfs_url and settings.tfs_project):
+    """Deep link to the work item in GitLab / Azure DevOps (None for local tasks)."""
+    if not task.external_id:
+        return None
+    if task.source == "gitlab" and settings.gitlab_url and settings.gitlab_project:
+        return (
+            f"{settings.gitlab_url.rstrip('/')}/{settings.gitlab_project}"
+            f"/-/issues/{task.external_id}"
+        )
+    if not (settings.tfs_url and settings.tfs_project):
         return None
     return (
         f"{settings.tfs_url.rstrip('/')}/{quote(settings.tfs_project)}"
