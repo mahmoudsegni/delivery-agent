@@ -1,4 +1,7 @@
-"""Sprint edit / delete — PATCH and DELETE /sprints/{id} (issue #163).
+"""Sprint edit / delete — PATCH and DELETE /sprints/{id} (issue #163), and the
+PATCH boundary rules of #167: a window that ends before it starts or a null
+date is a 400 from the service (before the flush), a whitespace-only name a 422
+from the schema on create and update alike.
 
 No network, no DB. A queue-backed session (the lifecycle fakes) answers
 get_sprint, then the two writes a delete makes; execute() and delete() are
@@ -7,6 +10,7 @@ logged in call order so the test can pin "snapshots, items, then the sprint".
 
 from datetime import date
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.database import get_db
@@ -32,13 +36,24 @@ class _DeleteSession(_Session):
         self.log.append(("delete", obj))
 
 
-def _call(db, method, **kw):
+class _EditSession(_Session):
+    """get_sprint answered, flush counted — the window guard must fire before it."""
+
+    def __init__(self, sprint):
+        super().__init__(sprint)
+        self.flushes = 0
+
+    async def flush(self):
+        self.flushes += 1
+
+
+def _call(db, method, path=f"/api/v1/sprints/{SPRINT_ID}", **kw):
     async def _override():
         yield db
 
     app.dependency_overrides[get_db] = _override
     try:
-        return TestClient(app).request(method, f"/api/v1/sprints/{SPRINT_ID}", **kw)
+        return TestClient(app).request(method, path, **kw)
     finally:
         app.dependency_overrides.clear()
 
@@ -89,6 +104,47 @@ def test_patch_unknown_sprint_is_404(monkeypatch):
     assert r.status_code == 404
     assert r.json()["detail"] == f"Sprint not found: {SPRINT_ID}"
     assert db.commits == 0
+
+
+@pytest.mark.parametrize(
+    "payload, detail",
+    [
+        ({"end_date": "2026-12-01"}, "End date must be after start date"),  # before the stored start
+        ({"start_date": "2026-12-19"}, "End date must be after start date"),  # after the stored end
+        ({"start_date": "2026-12-08", "end_date": "2026-12-07"}, "End date must be after start date"),
+        ({"end_date": None}, "End date is required"),  # NOT NULL column: a 500 at flush before this
+        ({"start_date": None}, "Start date is required"),
+    ],
+)
+def test_patch_refuses_a_window_that_ends_before_it_starts(payload, detail):
+    db = _EditSession(_sprint())
+    r = _call(db, "PATCH", json=payload)
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == detail
+    assert (len(db.stmts), db.flushes, db.commits) == (1, 0, 0)  # the lookup, then nothing
+
+
+def test_patch_accepts_a_window_that_starts_the_day_it_ends():
+    db = _EditSession(_sprint())
+    r = _call(db, "PATCH", json={"start_date": "2026-12-08", "end_date": "2026-12-08"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["start_date"], r.json()["end_date"]) == ("2026-12-08", "2026-12-08")
+    assert (db.flushes, db.commits) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "method, path, payload",
+    [
+        ("PATCH", f"/api/v1/sprints/{SPRINT_ID}", {"name": "   "}),
+        ("POST", "/api/v1/sprints", {"name": "   ", "start_date": "2026-12-07"}),
+    ],
+)
+def test_a_whitespace_only_name_is_refused_by_the_schema(method, path, payload):
+    db = _Session(_sprint())
+    r = _call(db, method, path, json=payload)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"][0]["type"] == "string_too_short"  # stripped to "" first
+    assert db.stmts == []  # refused before the handler: no lookup, nothing written
 
 
 # ---- DELETE ----

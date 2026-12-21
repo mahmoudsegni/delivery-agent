@@ -175,6 +175,15 @@ class SprintService:
         update_data = data.model_dump(exclude_unset=True)
         for field, value in update_data.items():
             setattr(sprint, field, value)
+        # The rule the create route applies, judged on the stored dates when only
+        # one of the two was sent — and a null date, which the NOT NULL columns
+        # would otherwise turn into a 500 at flush.
+        if sprint.end_date is None:
+            raise ValueError("End date is required")
+        if sprint.start_date is None:
+            raise ValueError("Start date is required")
+        if sprint.end_date < sprint.start_date:
+            raise ValueError("End date must be after start date")
 
         await self.db.flush()
         await self.db.refresh(sprint)

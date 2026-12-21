@@ -123,6 +123,8 @@ async def update_sprint(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Sprint not found: {sprint_id}",
         )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @router.delete("/{sprint_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -13,6 +13,9 @@ SprintStatus = Literal["planning", "active", "completed", "cancelled"]
 class SprintCreate(BaseModel):
     """Schema for creating a new sprint."""
 
+    # "   " is not a name: stripped first, so min_length sees the real length.
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str = Field(..., min_length=1, max_length=100)
     goal: str | None = None
     start_date: date
@@ -24,6 +27,8 @@ class SprintCreate(BaseModel):
 
 class SprintUpdate(BaseModel):
     """Schema for updating a sprint (partial update)."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     goal: str | None = None
