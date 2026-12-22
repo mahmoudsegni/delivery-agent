@@ -19,7 +19,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.config import settings, team_today
 from app.integrations.webex_client import WebexClient, is_reachable
 from app.models.agent_run import AgentRun
 from app.models.app_setting import AppSetting
@@ -107,7 +107,7 @@ class AutopilotService:
     # Daily counters / audit
     # ------------------------------------------------------------------
     async def get_counters(self, day: date | None = None) -> dict[str, Any]:
-        day = day or date.today()
+        day = day or team_today()
         setting = await self.db.get(AppSetting, _counters_key(day))
         stored = (setting.value or {}) if setting else {}
         counters = {**_EMPTY_COUNTERS, **stored}
@@ -165,14 +165,29 @@ class AutopilotService:
 
     async def _dispatch(
         self, task: Task, repository: str | None, proposal: Proposal | None = None
-    ) -> AgentRun:
+    ) -> AgentRun | None:
         """Replicate the POST /coding/dispatch sequence exactly.
 
-        create_run → status "dispatched" → error None → commit → Celery delay.
-        The optional approved proposal is flipped to ``executed`` in the SAME
-        commit so a crash between commit and delay can't re-dispatch it.
+        An in-flight run is handed back as ``None`` — never reset to
+        "dispatched" and queued a second time — as the route does; only
+        ``_execute_approved`` can meet one (``_candidates`` lists run-less
+        tasks). Otherwise: create_run → status "dispatched" → error None →
+        commit → Celery delay. The optional approved proposal is flipped to
+        ``executed`` in the SAME commit so a crash between commit and delay
+        can't re-dispatch it.
         """
         svc = CodingRunService(self.db)
+        existing = await svc.get_run_for_task(task.id)
+        if existing is not None and existing.status not in ("failed", "ci_failed"):
+            task.autopilot_state = "dispatched"
+            if proposal is not None:
+                proposal.state = "executed"
+                proposal.execution_result = {
+                    "run_id": existing.id,
+                    "note": f"already {existing.status}",
+                }
+            await self.db.flush()
+            return None
         run = await svc.create_run(task.id, repository=repository)
         run.status = "dispatched"
         run.error = None
@@ -227,7 +242,8 @@ class AutopilotService:
                 proposal.execution_result = {"error": f"Task not found: {task_id}"}
                 await self.db.flush()
                 continue
-            await self._dispatch(task, content.get("repository"), proposal=proposal)
+            if await self._dispatch(task, content.get("repository"), proposal=proposal) is None:
+                continue
             counters["dispatched"] += 1
             executed += 1
         return executed
@@ -390,13 +406,13 @@ class AutopilotService:
         # (4) Human-approved dispatches execute on the next tick, always.
         await self._execute_approved(counters)
 
-        # (5) Nudge stale in-progress work over Telegram.
+        # (5) Nudge stale in-progress work over Webex.
         await self._nudge_stale(state, counters)
 
         # (6) Escalate long-stale blockers into the executive decision queue.
         await self._escalate_blockers(state, counters)
 
-        await self._save_setting(_counters_key(date.today()), counters)
+        await self._save_setting(_counters_key(team_today()), counters)
         return {
             "mode": mode,
             "budget_remaining": max(
