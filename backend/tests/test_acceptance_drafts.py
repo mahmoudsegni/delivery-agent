@@ -213,7 +213,11 @@ async def test_push_off_writes_locally_with_an_honest_note(monkeypatch, github):
     assert p.state == "executed" and p.execution_result["written"] == ["#42", "#8d"]
     assert github.calls == [] and "pushed" not in p.execution_result
     assert p.execution_result["note"].startswith("Written locally only — PUSH_ENABLED is off.")
-    for provider, why in (("mock", "the mock provider has no write side"), ("tfs", "Azure DevOps is read-only")):
+    for provider, why in (
+        ("mock", "the mock provider has no write side"),
+        ("tfs", "Azure DevOps is read-only"),
+        ("gitlab", "PUSH_ENABLED is off"),  # a tracker provider since its write side
+    ):
         monkeypatch.setattr(settings, "integration_provider", provider)
         monkeypatch.setattr(proposal_executor, "get_task_provider",
                             lambda: pytest.fail(f"{provider} must not be reached"))

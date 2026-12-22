@@ -2,9 +2,11 @@
 
 No network, no fixtures: crafted REST v4 JSON into the mapper, and a
 ``FakeGitLab`` that replaces ``_request`` with canned ``(method, path, status,
-json_body, headers)`` replies. The label grammar is the GitHub one, so these
-pin what differs: ``iid``, milestones with real dates, ``weight``,
-plain-string labels and the ``x-next-page`` header.
+json_body[, headers])`` replies and records ``(method, path, params, json)``.
+The label grammar is the GitHub one, so these pin what differs: ``iid``,
+milestones with real dates, ``weight``, plain-string labels, the
+``x-next-page`` header, and the write side's one comma-separated label string
+and ``state_event`` (issue #172).
 """
 
 import asyncio
@@ -50,13 +52,15 @@ def issue(**over):
 class FakeGitLab(GitLabTaskProvider):
     """Records calls, replays (method, path, status, json_body[, headers]) — no network."""
 
-    def __init__(self, responses, project="acme/payments"):
-        super().__init__(url="https://gitlab.example.com", project=project, token="glpat-x")
+    def __init__(self, responses, project="acme/payments", read_only=False):
+        super().__init__(
+            url="https://gitlab.example.com", project=project, token="glpat-x", read_only=read_only
+        )
         self.responses = list(responses)
         self.calls = []
 
     async def _request(self, method, path, **kwargs):
-        self.calls.append((method, path, kwargs.get("params")))
+        self.calls.append((method, path, kwargs.get("params"), kwargs.get("json")))
         want_method, want_path, code, body, *rest = self.responses.pop(0)
         assert (method, path) == (want_method, want_path), (
             f"expected {want_method} {want_path}, got {method} {path}"
@@ -161,7 +165,7 @@ def test_milestone_becomes_a_sprint_with_real_dates():
     assert sprints[1].start_date is None and sprints[1].end_date == date(2026, 10, 30)
     assert sprints[2].start_date is None  # a malformed date is missing, not a crash
     # No state filter: velocity needs the closed sprints too.
-    assert p.calls == [("GET", "/projects/acme%2Fpayments/milestones", {"per_page": 100})]
+    assert p.calls == [("GET", "/projects/acme%2Fpayments/milestones", {"per_page": 100}, None)]
 
 
 def test_assignee_identity_is_stable():
@@ -257,13 +261,237 @@ def test_team_members_include_inherited():
     assert asyncio.run(forbidden.list_team_members()) == []
 
 
-def test_writes_are_refused_before_any_io():
-    p = FakeGitLab([])
+def test_read_only_refuses_writes_before_any_io():
+    """The factory passes ``not PUSH_ENABLED`` — the guard is sync, before any I/O."""
+    p = FakeGitLab([], read_only=True)
     with pytest.raises(ReadOnlyProviderError, match="read-only"):
         asyncio.run(p.create_task(ExternalTaskCreate(title="x")))
     with pytest.raises(ReadOnlyProviderError, match="read-only"):
         asyncio.run(p.update_task("42", ExternalTaskUpdate(title="y")))
     assert p.calls == []
+
+
+# -- write side (issue #172) ------------------------------------------------
+
+SARAH = {"id": 7, "name": "Sarah Chen", "username": "sarahc", "email": "sarah@acme.com"}
+MEMBERS = ("GET", "/projects/acme%2Fpayments/members/all", 200, [SARAH])
+
+
+def test_create_opens_an_issue_with_the_label_string_and_the_resolved_assignee():
+    p = FakeGitLab(
+        [
+            MEMBERS,
+            (
+                "POST",
+                ISSUES,
+                201,
+                issue(labels=["board:review", "priority:high", "estimate:4h"], assignees=[SARAH]),
+            ),
+        ]
+    )
+    created = asyncio.run(
+        p.create_task(
+            ExternalTaskCreate(
+                title="Fix checkout",
+                description="desc",
+                acceptance_criteria="- [ ] it works",
+                status="review",
+                priority="high",
+                estimated_hours=4,
+                assignee_name="Sarah Chen",
+            )
+        )
+    )
+    assert p.calls[1] == (
+        "POST",
+        ISSUES,
+        None,
+        {
+            "title": "Fix checkout",
+            "description": "desc\n\n## Acceptance criteria\n- [ ] it works",
+            "labels": "board:review,priority:high,estimate:4h",
+            "assignee_id": 7,
+        },
+    )
+    assert (created.external_id, created.status, created.priority, created.estimated_hours) == (
+        "42",
+        "review",
+        "high",
+        4,
+    )
+    assert created.assignee_name == "Sarah Chen"
+
+
+def test_create_without_an_assignee_or_hours_looks_nobody_up():
+    p = FakeGitLab([("POST", ISSUES, 201, issue())])
+    asyncio.run(p.create_task(ExternalTaskCreate(title="Plain")))
+    assert p.calls == [
+        (
+            "POST",
+            ISSUES,
+            None,
+            {"title": "Plain", "description": None, "labels": "board:backlog,priority:medium"},
+        )
+    ]
+
+
+def test_an_assignee_no_member_matches_fails_before_the_issue_is_opened():
+    p = FakeGitLab([MEMBERS])
+    with pytest.raises(ValueError, match="no GitLab member named 'Nobody' in acme/payments"):
+        asyncio.run(p.create_task(ExternalTaskCreate(title="x", assignee_name="Nobody")))
+    assert [c[:2] for c in p.calls] == [("GET", MEMBERS[1])]
+
+
+def test_update_closes_on_done_and_recomputes_labels_without_clobbering():
+    current = issue(
+        labels=["bug", "area:payments", "board:in-progress", "priority:low", "estimate:4h"]
+    )
+    p = FakeGitLab(
+        [
+            ("GET", f"{ISSUES}/42", 200, current),
+            (
+                "PUT",
+                f"{ISSUES}/42",
+                200,
+                issue(
+                    state="closed", labels=["bug", "area:payments", "priority:high", "estimate:4h"]
+                ),
+            ),
+        ]
+    )
+    updated = asyncio.run(p.update_task("42", ExternalTaskUpdate(status="done", priority="high")))
+    assert p.calls[1] == (
+        "PUT",
+        f"{ISSUES}/42",
+        None,
+        {"state_event": "close", "labels": "bug,area:payments,priority:high,estimate:4h"},
+    )
+    assert updated.status == "done"
+
+
+def test_update_reopens_a_closed_issue_and_drops_the_old_board_label():
+    current = issue(state="closed", labels=["board:backlog", "priority:low", "estimate:2h"])
+    p = FakeGitLab(
+        [
+            ("GET", f"{ISSUES}/42", 200, current),
+            (
+                "PUT",
+                f"{ISSUES}/42",
+                200,
+                issue(labels=["board:review", "priority:low", "estimate:2h"]),
+            ),
+        ]
+    )
+    asyncio.run(p.update_task("42", ExternalTaskUpdate(status="review")))
+    assert p.calls[1][3] == {
+        "state_event": "reopen",
+        "labels": "board:review,priority:low,estimate:2h",
+    }
+
+
+def test_an_open_to_open_move_sends_no_state_event_and_keeps_the_hours():
+    current = issue(labels=["board:backlog", "priority:medium", "estimate:3h"])
+    p = FakeGitLab([("GET", f"{ISSUES}/42", 200, current), ("PUT", f"{ISSUES}/42", 200, issue())])
+    asyncio.run(p.update_task("42", ExternalTaskUpdate(status="in_progress", estimated_hours=0)))
+    assert p.calls[1][3] == {
+        "labels": "board:in-progress,priority:medium"
+    }  # 0 hours → no estimate label
+    assert "state_event" not in p.calls[1][3]
+
+
+def test_a_done_to_done_push_sends_no_state_event_either():
+    current = issue(state="closed", labels=["priority:low", "estimate:2h"])
+    p = FakeGitLab(
+        [("GET", f"{ISSUES}/42", 200, current), ("PUT", f"{ISSUES}/42", 200, issue(state="closed"))]
+    )
+    asyncio.run(p.update_task("42", ExternalTaskUpdate(status="done")))
+    assert p.calls[1][3] == {
+        "labels": "priority:low,estimate:2h"
+    }  # closed already: no board label, no close
+
+
+def test_a_priority_only_change_keeps_the_board_label_and_the_hours():
+    current = issue(labels=["board:in-progress", "priority:low", "estimate:4h"])
+    p = FakeGitLab([("GET", f"{ISSUES}/42", 200, current), ("PUT", f"{ISSUES}/42", 200, issue())])
+    asyncio.run(p.update_task("42", ExternalTaskUpdate(priority="high")))
+    assert p.calls[1][3] == {"labels": "board:in-progress,priority:high,estimate:4h"}
+
+
+def test_update_writes_the_description_with_the_criteria_section_and_the_assignee():
+    current = issue(labels=["board:todo", "priority:medium"])
+    p = FakeGitLab(
+        [("GET", f"{ISSUES}/42", 200, current), MEMBERS, ("PUT", f"{ISSUES}/42", 200, issue())]
+    )
+    asyncio.run(
+        p.update_task(
+            "42",
+            ExternalTaskUpdate(
+                title="New",
+                description="Body",
+                acceptance_criteria="- [ ] a\n- [ ] b",
+                assignee_name="sarahc",
+            ),
+        )
+    )
+    assert p.calls[2][3] == {
+        "title": "New",
+        "description": "Body\n\n## Acceptance criteria\n- [ ] a\n- [ ] b",
+        "assignee_id": 7,
+    }  # the username matches too
+
+
+def test_update_moves_the_milestone_by_its_exact_title():
+    current = issue(labels=["board:todo", "priority:medium"])
+    milestones = (
+        "GET",
+        "/projects/acme%2Fpayments/milestones",
+        200,
+        [{"iid": 3, "title": "Sprint 24", "start_date": "2026-12-01", "due_date": "2026-12-12"}],
+    )
+    p = FakeGitLab(
+        [("GET", f"{ISSUES}/42", 200, current), milestones, ("PUT", f"{ISSUES}/42", 200, issue())]
+    )
+    asyncio.run(p.update_task("42", ExternalTaskUpdate(sprint_name="Sprint 24")))
+    assert p.calls[2] == ("PUT", f"{ISSUES}/42", None, {"milestone": "Sprint 24"})
+
+
+def test_an_unknown_milestone_fails_by_name_before_the_write():
+    current = issue(labels=["board:todo", "priority:medium"])
+    milestones = (
+        "GET",
+        "/projects/acme%2Fpayments/milestones",
+        200,
+        [{"iid": 3, "title": "Sprint 23"}],
+    )
+    p = FakeGitLab([("GET", f"{ISSUES}/42", 200, current), milestones])
+    with pytest.raises(ValueError, match="no milestone named 'Sprint 24' in acme/payments"):
+        asyncio.run(p.update_task("42", ExternalTaskUpdate(sprint_name="Sprint 24")))
+    assert [c[0] for c in p.calls] == ["GET", "GET"]
+    # GitLab matches the title case-sensitively — so must the pre-check, or the PUT 400s.
+    p = FakeGitLab(
+        [
+            ("GET", f"{ISSUES}/42", 200, issue()),
+            ("GET", milestones[1], 200, [{"iid": 3, "title": "Sprint 24"}]),
+        ]
+    )
+    with pytest.raises(ValueError, match="no milestone named 'sprint 24' in acme/payments"):
+        asyncio.run(p.update_task("42", ExternalTaskUpdate(sprint_name="sprint 24")))
+    assert [c[0] for c in p.calls] == ["GET", "GET"]
+
+
+def test_clear_sprint_sends_a_zero_milestone_id_and_no_lookup():
+    p = FakeGitLab([("GET", f"{ISSUES}/42", 200, issue()), ("PUT", f"{ISSUES}/42", 200, issue())])
+    asyncio.run(p.update_task("42", ExternalTaskUpdate(clear_sprint=True)))
+    assert p.calls == [
+        ("GET", f"{ISSUES}/42", None, None),
+        ("PUT", f"{ISSUES}/42", None, {"milestone_id": 0}),
+    ]
+
+
+def test_updating_an_unknown_issue_is_a_value_error():
+    p = FakeGitLab([("GET", f"{ISSUES}/404", 404, {"message": "Not found"})])
+    with pytest.raises(ValueError, match="issue !404 not found in acme/payments"):
+        asyncio.run(p.update_task("404", ExternalTaskUpdate(title="x")))
 
 
 # -- plumbing (the real _request over a mock transport) ---------------------
@@ -331,3 +559,7 @@ def test_factory_picks_gitlab(monkeypatch):
     assert isinstance(provider, GitLabTaskProvider)
     assert provider.base_url == "https://gitlab.example.com/api/v4"
     assert provider.token == "glpat-x" and provider.project == "acme/payments"
+
+    for push, expected in ((False, True), (True, False)):
+        monkeypatch.setattr(settings, "push_enabled", push)
+        assert isinstance(p := get_task_provider(), GitLabTaskProvider) and p.read_only is expected

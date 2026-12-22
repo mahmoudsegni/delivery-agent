@@ -296,3 +296,13 @@ async def test_demo_provider_keeps_the_ado_checklist(monkeypatch):
     assert p.state == "approved"
     assert p.execution_result["action"] == "apply_in_ado"
     assert "move these items out of the sprint in ADO" in p.execution_result["note"]
+
+
+async def test_gitlab_takes_tracker_moves_too(monkeypatch, github):
+    """GitLab joined _TRACKER_PROVIDERS with its write side — its checklist no longer says ADO."""
+    monkeypatch.setattr(settings, "integration_provider", "gitlab")
+    p = plan_proposal()
+    await proposal_executor.execute(p, "mahmoud", FakeSession(ids=["t1", "t2"]))
+    assert p.state == "executed" and p.execution_result["moved"] == ["#42", "#43"]
+    assert "on the tracker (gitlab)" in p.execution_result["note"]
+    assert [c[0] for c in github.calls] == ["42", "43"]

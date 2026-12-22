@@ -176,7 +176,7 @@ contract; `factory.py` picks the implementation from `INTEGRATION_PROVIDER`):
 | `github` | ✅ built | GitHub Issues; board columns via `board:*` labels, sprints = milestones |
 | `jira` | ✅ read + write | REST v3, status categories + review override, fixVersion = sprint; writes = fields PUT + transitions (PUSH_ENABLED), 410 → POST /search/jql |
 | `linear` | ✅ read + write | GraphQL API, state types + review override, cycle = sprint, estimate = story points; writes = issueCreate/issueUpdate via resolved team + workflow state (PUSH_ENABLED) |
-| `gitlab` | ✅ read | Issues (REST v4, gitlab.com or self-managed); board columns via `board:*` labels, sprints = milestones with real start/due dates, `weight` = story points; writes refused (follow-up) |
+| `gitlab` | ✅ read + write | Issues (REST v4, gitlab.com or self-managed); board columns via `board:*` labels, sprints = milestones with real start/due dates, `weight` = story points; writes = issue POST/PUT with recomputed labels, `state_event` for done, milestone by title (PUSH_ENABLED) |
 
 Adding one is implementing 5 async methods + 2 optional ones; `github_task_provider.py`
 (~300 lines) is the reference. All providers honor `PUSH_ENABLED=false` as a hard

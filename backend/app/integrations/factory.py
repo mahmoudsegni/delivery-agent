@@ -95,13 +95,14 @@ def get_task_provider() -> TaskProvider:
         )
 
     if settings.integration_provider == "gitlab":
-        # GitLab Issues — cloud or self-managed; read side for now (issue #121).
+        # GitLab Issues — cloud or self-managed (issue #121); PUSH_ENABLED gates the writes.
         from app.integrations.gitlab_task_provider import GitLabTaskProvider
 
         return GitLabTaskProvider(
             url=settings.gitlab_url,
             project=settings.gitlab_project,
             token=settings.gitlab_token,
+            read_only=not settings.push_enabled,
         )
 
     # No simulated failures by default so the demo is deterministic.

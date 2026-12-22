@@ -146,7 +146,7 @@ async def _notify_blocker_owners(
 
 # Providers whose items take a sprint move or a drafted description from here.
 # Azure DevOps stays read-only (the checklist), so does every demo provider.
-_TRACKER_PROVIDERS = frozenset({"github", "jira", "linear"})
+_TRACKER_PROVIDERS = frozenset({"github", "jira", "linear", "gitlab"})
 
 
 async def _move_on_tracker(

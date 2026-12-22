@@ -15,8 +15,11 @@ Maps the generic TaskProvider contract onto a GitLab project's issues:
 - assignee           -> first of ``assignees`` (fallback ``assignee``): ``name`` / ``id``
 - area/project       -> project_name is the leaf of the project path (``acme/payments`` -> ``payments``)
 
-Read side only in this cut: create/update refuse before any I/O — the write side is
-the follow-up, the way Jira (#4) and Linear (#5) landed.
+Write side (issue #172): ``create_task`` opens an issue, ``update_task`` PUTs
+title / description (criteria as a ``## Acceptance criteria`` section), the
+recomputed label string, ``state_event`` only when the done boundary is crossed,
+``assignee_id`` through ``members/all`` and the milestone by its exact title.
+``read_only`` (the factory passes ``not PUSH_ENABLED``) refuses before any I/O.
 """
 
 import asyncio
@@ -24,7 +27,7 @@ import logging
 import urllib.parse
 from collections.abc import Sequence
 from datetime import date, datetime
-from typing import Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
 import httpx
 
@@ -59,8 +62,6 @@ _PRIORITY_LABELS: list[tuple[str, Literal["low", "medium", "high", "critical"]]]
 ]
 _TYPE_LABELS = [("type:bug", "Bug"), ("type::bug", "Bug"), ("bug", "Bug")]
 
-_READ_ONLY = "GitLab provider is read-only in this cut — the write side is a follow-up"
-
 _Mapped = TypeVar("_Mapped")
 
 
@@ -92,7 +93,9 @@ def _parse_date(value: str | None) -> date | None:
 class GitLabTaskProvider(TaskProvider):
     """TaskProvider backed by GitLab Issues (REST v4), cloud or self-managed."""
 
-    def __init__(self, url: str, project: str, token: str, timeout: float = 20.0):
+    def __init__(
+        self, url: str, project: str, token: str, read_only: bool = False, timeout: float = 20.0
+    ):
         # "group/project" or a numeric id — anything else 404s mid-sync otherwise.
         if "/" not in project and not project.isdigit():
             raise ValueError(
@@ -100,6 +103,7 @@ class GitLabTaskProvider(TaskProvider):
             )
         self.project = project
         self.token = token
+        self.read_only = read_only
         self.timeout = timeout
         self.base_url = url.rstrip("/") + "/api/v4"
         # A namespaced path has to arrive encoded (acme%2Fpayments) or the route 404s.
@@ -260,8 +264,109 @@ class GitLabTaskProvider(TaskProvider):
 
     # -- write side -------------------------------------------------------
 
+    def _check_writable(self) -> None:
+        if self.read_only:
+            raise ReadOnlyProviderError(
+                "GitLab provider is read-only (PUSH_ENABLED off); refusing to create/update issues"
+            )
+
+    @staticmethod
+    def _labels_for_status(status: str) -> list[str]:
+        # todo and done carry no label: an open issue with none is todo, closed is done.
+        return {
+            "backlog": ["board:backlog"],
+            "in_progress": ["board:in-progress"],
+            "review": ["board:review"],
+        }.get(status, [])
+
+    async def _assignee_id(self, name: str) -> int:
+        """GitLab assigns by user id; the member list (inherited included) names them."""
+        for m in await self.list_team_members():
+            if name.lower() in (m.name.lower(), (m.unique_name or "").lower()):
+                return int(m.external_id)
+        raise ValueError(f"no GitLab member named {name!r} in {self.project}")
+
     async def create_task(self, task: ExternalTaskCreate) -> ExternalTask:
-        raise ReadOnlyProviderError(_READ_ONLY)
+        self._check_writable()
+        labels = self._labels_for_status(task.status) + [f"priority:{task.priority}"]
+        if task.estimated_hours:
+            labels.append(f"estimate:{task.estimated_hours}h")
+        body = task.description or ""
+        if task.acceptance_criteria:
+            body += f"\n\n## Acceptance criteria\n{task.acceptance_criteria}"
+        payload: dict[str, Any] = {
+            "title": task.title,
+            "description": body or None,
+            "labels": ",".join(labels),
+        }
+        if task.assignee_name:
+            payload["assignee_id"] = await self._assignee_id(task.assignee_name)
+        resp = await self._request("POST", f"/projects/{self._project}/issues", json=payload)
+        resp.raise_for_status()
+        return self._map_issue(resp.json())
 
     async def update_task(self, external_id: str, changes: ExternalTaskUpdate) -> ExternalTask:
-        raise ReadOnlyProviderError(_READ_ONLY)
+        self._check_writable()
+        current = await self.get_task(external_id)
+        if current is None:
+            raise ValueError(f"issue !{external_id} not found in {self.project}")
+
+        payload: dict[str, Any] = {}
+        if changes.title is not None:
+            payload["title"] = changes.title
+        if changes.description is not None:
+            payload["description"] = changes.description
+            # Criteria live in the description (as create_task writes them) — only alongside one.
+            if changes.acceptance_criteria:
+                payload["description"] += (
+                    f"\n\n## Acceptance criteria\n{changes.acceptance_criteria}"
+                )
+        if changes.assignee_name is not None:
+            payload["assignee_id"] = await self._assignee_id(changes.assignee_name)
+
+        # Labels carry priority/estimate/status. Recompute from the current labels so
+        # we never clobber unrelated ones (type:, user-added...); GitLab takes one
+        # comma-separated string where the GitHub API takes a list.
+        if any(f is not None for f in (changes.status, changes.priority, changes.estimated_hours)):
+            # Only a crossing of the done boundary is a state event; an open-to-open
+            # move (backlog → in-progress) is a label change alone.
+            if changes.status == "done" and current.status != "done":
+                payload["state_event"] = "close"
+            elif (
+                changes.status is not None and changes.status != "done" and current.status == "done"
+            ):
+                payload["state_event"] = "reopen"
+            strip = {lab for lab, _ in _STATUS_LABELS} | {lab for lab, _ in _PRIORITY_LABELS}
+            keep = [
+                lab
+                for lab in (current.tags or "").split(",")
+                if lab and not lab.startswith("estimate:") and lab not in strip
+            ]
+            keep += self._labels_for_status(
+                changes.status if changes.status is not None else current.status
+            )
+            keep.append(f"priority:{changes.priority or current.priority}")
+            hours = (
+                changes.estimated_hours
+                if changes.estimated_hours is not None
+                else current.estimated_hours
+            )
+            if hours:
+                keep.append(f"estimate:{hours}h")
+            payload["labels"] = ",".join(keep)
+
+        if changes.clear_sprint:
+            payload["milestone_id"] = 0
+        elif changes.sprint_name is not None:
+            # The API takes the title (exact, case-sensitive); check it first so a typo
+            # reads as a name, not as GitLab's 400.
+            # ponytail: list_sprints reads one page of 100; page it past that.
+            if changes.sprint_name not in {s.name for s in await self.list_sprints()}:
+                raise ValueError(f"no milestone named {changes.sprint_name!r} in {self.project}")
+            payload["milestone"] = changes.sprint_name
+
+        resp = await self._request(
+            "PUT", f"/projects/{self._project}/issues/{external_id}", json=payload
+        )
+        resp.raise_for_status()
+        return self._map_issue(resp.json())
