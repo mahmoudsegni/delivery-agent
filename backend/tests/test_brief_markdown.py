@@ -101,7 +101,7 @@ def _client(brief) -> TestClient:
 def test_endpoint_returns_markdown():
     brief = make_brief()
     try:
-        res = _client(brief).get("/api/v1/briefs/whatever/markdown")
+        res = _client(brief).get("/api/v1/briefs/0b9d5f6e-1111-4222-8333-444455556666/markdown")
     finally:
         app.dependency_overrides.pop(get_db, None)
     assert res.status_code == 200
@@ -111,7 +111,7 @@ def test_endpoint_returns_markdown():
 
 def test_endpoint_404_for_unknown_id():
     try:
-        res = _client(None).get("/api/v1/briefs/nope/markdown")
+        res = _client(None).get("/api/v1/briefs/00000000-0000-0000-0000-000000000000/markdown")
     finally:
         app.dependency_overrides.pop(get_db, None)
     assert res.status_code == 404

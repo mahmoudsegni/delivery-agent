@@ -6,6 +6,8 @@ proposals for this stream. Escalated/portfolio proposals are excluded here by
 construction and live only in /portfolio (criterion A & B).
 """
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,13 +36,14 @@ async def list_streams(db: AsyncSession = Depends(get_db)) -> list[StreamListIte
 
 @router.get("/{stream_id}", response_model=StreamDetailResponse)
 async def get_stream_detail(
-    stream_id: str, db: AsyncSession = Depends(get_db)
+    stream_id: UUID, db: AsyncSession = Depends(get_db)
 ) -> StreamDetailResponse:
     """Drill-in: per-sprint confidence (value + factors + trend) + operational queue."""
     stream_service = StreamService(db)
     confidence = ConfidenceService(db)
+    key = str(stream_id)  # UUID(as_uuid=False) columns want the string, not the object
 
-    stream = await stream_service.get_stream(stream_id)
+    stream = await stream_service.get_stream(key)
     if stream is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -48,9 +51,9 @@ async def get_stream_detail(
         )
 
     owners = await stream_service.owner_names()
-    rollup = await confidence.get_stream_rollup(stream_id)
+    rollup = await confidence.get_stream_rollup(key)
 
-    sprints = await stream_service.get_stream_sprints(stream_id)
+    sprints = await stream_service.get_stream_sprints(key)
     sprint_confidences = [
         SprintConfidence(**(await confidence.get_sprint_confidence(sprint)))
         for sprint in sprints
@@ -59,7 +62,7 @@ async def get_stream_detail(
     # Operational queue: ONLY project-scope proposals for THIS stream.
     result = await db.execute(
         select(Proposal)
-        .where(Proposal.stream_id == stream_id, Proposal.scope == "project")
+        .where(Proposal.stream_id == key, Proposal.scope == "project")
         .order_by(Proposal.created_at.desc())
     )
     proposals = [

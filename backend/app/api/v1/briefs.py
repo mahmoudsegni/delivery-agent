@@ -8,8 +8,9 @@ sees the brief the moment the call returns.
 import logging
 from datetime import date, datetime
 from typing import Any
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -48,7 +49,7 @@ class BriefResponse(BaseModel):
 
 @router.get("", response_model=list[BriefResponse])
 async def list_briefs(
-    limit: int = 30, db: AsyncSession = Depends(get_db)
+    limit: int = Query(30, ge=1, le=365), db: AsyncSession = Depends(get_db)
 ) -> list[BriefResponse]:
     """Recent briefs, newest first (the Briefs page rail)."""
     result = await db.execute(
@@ -68,10 +69,10 @@ async def get_latest_brief(
 
 @router.get("/{brief_id}/markdown", response_class=PlainTextResponse)
 async def get_brief_markdown(
-    brief_id: str, db: AsyncSession = Depends(get_db)
+    brief_id: UUID, db: AsyncSession = Depends(get_db)
 ) -> PlainTextResponse:
     """A brief as plain markdown — for pasting into wikis and status docs."""
-    result = await db.execute(select(Brief).where(Brief.id == brief_id))
+    result = await db.execute(select(Brief).where(Brief.id == str(brief_id)))
     brief = result.scalar_one_or_none()
     if brief is None:
         raise HTTPException(
