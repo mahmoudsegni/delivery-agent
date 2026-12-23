@@ -1,6 +1,7 @@
 """The delivery autopilot's control loop — ``AutopilotService``
 (``app/services/autopilot_service.py``), the beat task (``autopilot_tasks.py``)
-and the two ``/autopilot`` routes — had no test (issue #169).
+and the three ``/autopilot`` routes (``POST /tick`` queues the beat's own task,
+its ``delay`` a recorder on the registered object) — had no test (issue #169).
 
 No network, no DB, no broker. The service looks ``groq_json``,
 ``dispatch_coding_agent``, ``WebexClient`` and ``settings`` up as module
@@ -558,7 +559,11 @@ def test_the_beat_task_commits_what_the_tick_wrote(monkeypatch):
 class _Api:
     def __init__(self):
         self.calls = []
+        self.state = {"mode": "auto"}
         self.status = {"mode": "auto", "daily_limit": 5, "today": {}, "budget_remaining": 5}
+
+    async def get_state(self):
+        return self.state
 
     async def get_status(self):
         return self.status
@@ -568,7 +573,7 @@ class _Api:
         return self.status
 
 
-def _call(monkeypatch, api, method, body=None):
+def _call(monkeypatch, api, method, body=None, path="/api/v1/autopilot"):
     session = _Sess()
 
     async def _override():
@@ -577,9 +582,16 @@ def _call(monkeypatch, api, method, body=None):
     monkeypatch.setattr(autopilot_api, "AutopilotService", lambda db: api)
     app.dependency_overrides[get_db] = _override
     try:
-        return TestClient(app).request(method, "/api/v1/autopilot", json=body), session
+        return TestClient(app).request(method, path, json=body), session
     finally:
         app.dependency_overrides.clear()
+
+
+def _queued(monkeypatch):
+    """``autopilot_tick.delay`` becomes a recorder on the registered task object."""
+    calls = []
+    monkeypatch.setattr(autopilot_api.autopilot_tick, "delay", lambda: calls.append(1))
+    return calls
 
 
 def test_the_routes_share_the_status_shape_and_the_put_sends_only_what_was_set(monkeypatch):
@@ -601,3 +613,36 @@ def test_the_put_refuses_a_bad_mode_or_limit_before_the_service(monkeypatch, bod
     api = _Api()
     res, session = _call(monkeypatch, api, "PUT", body)
     assert res.status_code == 422 and api.calls == [] and session.commits == 0
+
+
+@pytest.mark.parametrize("mode", ["propose", "auto"])
+def test_run_tick_now_queues_one_pass_and_answers_202(monkeypatch, mode):
+    api = _Api()
+    api.state = {"mode": mode}
+    queued = _queued(monkeypatch)
+    res, session = _call(monkeypatch, api, "POST", path="/api/v1/autopilot/tick")
+    assert res.status_code == 202 and res.json() == {"status": "tick_scheduled"}
+    assert queued == [1]  # the beat's own task — every guard the tick has applies
+    assert session.commits == 0 and api.calls == []  # reads the dial, writes nothing
+
+
+def test_run_tick_now_is_a_409_while_the_dial_is_off(monkeypatch):
+    api = _Api()
+    api.state = {"mode": "off"}
+    queued = _queued(monkeypatch)
+    res, session = _call(monkeypatch, api, "POST", path="/api/v1/autopilot/tick")
+    assert res.status_code == 409
+    assert res.json()["detail"] == "Autopilot is off — pick Propose or Auto first"
+    assert queued == [] and session.commits == 0  # the beat task would only skip it
+
+
+def test_run_tick_now_reads_the_dial_not_the_status(monkeypatch):
+    api = _Api()
+
+    async def _no(self):
+        raise AssertionError("the press must not pay the counters read")
+
+    monkeypatch.setattr(_Api, "get_status", _no)
+    queued = _queued(monkeypatch)
+    res, _ = _call(monkeypatch, api, "POST", path="/api/v1/autopilot/tick")
+    assert res.status_code == 202 and queued == [1]

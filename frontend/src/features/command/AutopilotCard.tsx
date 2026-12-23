@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Bot, SkipForward } from 'lucide-react';
-import { useAutopilot, useUpdateAutopilot } from '../../hooks/useApi';
+import { useAutopilot, useRunAutopilotTick, useUpdateAutopilot } from '../../hooks/useApi';
 import { errMsg } from '../../lib/helpers';
 import type { AutopilotMode, AutopilotUpdate } from '../../types';
 import { EmptyState } from '../../ui/EmptyState';
@@ -21,11 +21,13 @@ const COUNTERS: { key: 'triaged' | 'dispatched' | 'suggested' | 'skipped' | 'nud
 ];
 
 /** The live autopilot dial: mode segmented control, dispatch budget,
- *  repository, plus today's activity counters and skip reasons. Every change
- *  PUTs immediately — the beat tick reads the new state on its next pass. */
+ *  repository, plus today's activity counters, skip reasons and a tick-now
+ *  button. Every change PUTs immediately — the beat tick reads the new state
+ *  on its next pass. */
 export function AutopilotCard() {
   const { data, isPending, error: loadError } = useAutopilot();
   const update = useUpdateAutopilot();
+  const tick = useRunAutopilotTick();
 
   // Local drafts for the text/number inputs (committed on blur / Enter).
   // Re-seeded only when the server value actually changes, so the 15s poll
@@ -65,11 +67,25 @@ export function AutopilotCard() {
   const mode = data?.mode;
   const modeDesc = MODES.find((m) => m.value === mode)?.desc;
 
+  const runTick = () => {
+    setError(null);
+    tick.mutate(undefined, { onError: (e) => setError(errMsg(e, 'Failed to queue a tick')) });
+  };
+
   return (
     <div className="command-card">
       <div className="command-card-title">
         <Bot size={16} strokeWidth={2.25} /> Delivery Autopilot
-        {update.isPending && <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 500, color: 'var(--ink-mute)' }}>Saving…</span>}
+        {update.isPending && <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--ink-mute)' }}>Saving…</span>}
+        <button
+          type="button"
+          className="btn btn-ghost ap-tick"
+          disabled={!data || mode === 'off' || tick.isPending}
+          onClick={runTick}
+          title={mode === 'off' ? 'Turn the dial to Propose or Auto first' : 'Run one pass now instead of waiting for the 5-minute beat'}
+        >
+          {tick.isPending ? 'Queuing…' : tick.isSuccess ? 'Tick queued' : 'Run tick now'}
+        </button>
       </div>
 
       {error && <div className="alert alert-error" style={{ marginBottom: 12 }}>{error}</div>}

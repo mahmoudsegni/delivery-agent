@@ -1571,6 +1571,7 @@ button.capacity-days-off:hover { border-color: var(--accent); color: var(--ink);
 .ap-counter-value { font-size: 20px; font-weight: 700; color: var(--ink); line-height: 1.1; letter-spacing: -0.02em; }
 .ap-counter-label { font-size: 10.5px; color: var(--ink-mute); font-weight: 500; margin-top: 3px; }
 .ap-budget { font-size: 12px; color: var(--ink-soft); font-weight: 500; margin-bottom: 12px; }
+.ap-tick { margin-left: auto; font-size: 11px; font-weight: 500; padding: 4px 8px; }
 .ap-skips { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 7px; }
 .ap-skips-title {
   display: flex; align-items: center; gap: 6px;

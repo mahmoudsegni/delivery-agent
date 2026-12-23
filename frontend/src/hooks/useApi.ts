@@ -9,7 +9,7 @@ import {
   createProposal, type CreateProposalBody, listProposals,
   getPortfolio, getStreams, getStream, approveProposal, rejectProposal,
   listCodingRuns, mergeCodingRun, reviseCodingRun, getRunEvents, dispatchCodingAgent,
-  getDecisions, getCodingStats, getAutopilot, updateAutopilot,
+  getDecisions, getCodingStats, getAutopilot, updateAutopilot, runAutopilotTick,
   listBriefs, getLatestBrief, generateBrief, askDeliveryManager,
   getSprintDashboard, getTeamLoad, getVelocity, getDeliverySummary, getIntegrationHealth,
   getCostByStream, getWorkforceTrend, getFlowMetrics, getRoadmap, getBurndown, snapshotSprint,
@@ -340,6 +340,11 @@ export function useUpdateAutopilot() {
     mutationFn: (body: AutopilotUpdate) => updateAutopilot(body),
     onSuccess: () => qc.invalidateQueries({ queryKey: autopilotKeys.all }),
   });
+}
+
+/** Queues a pass on the worker; the counters arrive on `useAutopilot`'s next poll. */
+export function useRunAutopilotTick() {
+  return useMutation({ mutationFn: runAutopilotTick });
 }
 
 export function useBriefs() {

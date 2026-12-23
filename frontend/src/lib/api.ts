@@ -382,6 +382,11 @@ export async function updateAutopilot(body: AutopilotUpdate): Promise<AutopilotS
   }));
 }
 
+/** Queue one autopilot pass now (the beat runs one every AUTOPILOT_TICK_INTERVAL s). */
+export async function runAutopilotTick(): Promise<{ status: string }> {
+  return json<{ status: string }>(await apiFetch('/api/v1/autopilot/tick', { method: 'POST', headers: JSON_HEADERS }));
+}
+
 export async function listBriefs(limit = 30): Promise<Brief[]> {
   return json<Brief[]>(await apiFetch(`/api/v1/briefs?limit=${limit}`));
 }

@@ -1,4 +1,4 @@
-"""Autopilot control endpoints: read the dial, flip the dial.
+"""Autopilot control endpoints: read the dial, flip the dial, run a tick now.
 
 State is DB-backed (app_settings), so a PUT here takes effect on the very next
 beat tick — no worker restart. Both endpoints return the same shape: the merged
@@ -7,12 +7,13 @@ state + today's counters (incl. the skip audit) + remaining dispatch budget.
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.services.autopilot_service import AutopilotService
+from app.tasks.autopilot_tasks import autopilot_tick
 
 router = APIRouter(prefix="/autopilot", tags=["autopilot"])
 
@@ -40,3 +41,20 @@ async def update_autopilot(
     await svc.update_state(req.model_dump(exclude_unset=True))
     await db.commit()
     return await svc.get_status()
+
+
+@router.post("/tick", status_code=status.HTTP_202_ACCEPTED)
+async def run_tick_now(db: AsyncSession = Depends(get_db)) -> dict[str, str]:
+    """Queue one autopilot pass now instead of waiting for the beat (every
+    ``AUTOPILOT_TICK_INTERVAL`` s, 5 min by default). 409 while the dial is off —
+    the beat task would only skip it. Pressing twice is as safe as the beat
+    meeting a press: the tick's own guards (live run, open-proposal dedupe,
+    daily budget) decide; the counters refresh on the card's next poll.
+    """
+    if (await AutopilotService(db).get_state()).get("mode") == "off":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Autopilot is off — pick Propose or Auto first",
+        )
+    autopilot_tick.delay()
+    return {"status": "tick_scheduled"}
