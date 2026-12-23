@@ -7,6 +7,7 @@ release readiness, team capacity, stored sprint velocity, sync state. See
 
 from datetime import datetime, timedelta, timezone
 from typing import Any, Sequence
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -34,6 +35,11 @@ from app.services.dashboard_service import DashboardService
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
+def _key(value: UUID | None) -> str | None:
+    """The str a ``UUID(as_uuid=False)`` column holds; None passes through."""
+    return str(value) if value else None
+
+
 # NOTE: /sprint/active must be declared before /sprint/{sprint_id}, otherwise
 # FastAPI matches "active" as a path parameter.
 @router.get("/sprint/active", response_model=SprintDashboard | None)
@@ -50,10 +56,10 @@ async def get_active_sprint_dashboard(
 
 @router.get("/sprint/{sprint_id}", response_model=SprintDashboard)
 async def get_sprint_dashboard(
-    sprint_id: str, db: AsyncSession = Depends(get_db)
+    sprint_id: UUID, db: AsyncSession = Depends(get_db)
 ) -> SprintDashboard:
     """Dashboard for a specific sprint."""
-    result = await DashboardService(db).sprint_dashboard(sprint_id)
+    result = await DashboardService(db).sprint_dashboard(str(sprint_id))
     if result is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -63,43 +69,43 @@ async def get_sprint_dashboard(
 
 
 @router.post("/sprint/{sprint_id}/snapshot")
-async def snapshot_sprint(sprint_id: str, db: AsyncSession = Depends(get_db)) -> dict:
+async def snapshot_sprint(sprint_id: UUID, db: AsyncSession = Depends(get_db)) -> dict:
     """Take today's confidence snapshot now instead of waiting for the beat job.
 
     The daily job runs at 23:30, so without this a PM who moved cards this
     morning sees no new burndown point until tomorrow. Idempotent: the
     (sprint_id, snapshot_date) unique constraint means repeat calls upsert.
     """
-    snap = await ConfidenceService(db).snapshot_sprint(sprint_id)
+    snap = await ConfidenceService(db).snapshot_sprint(str(sprint_id))
     return {"snapshotted": snap is not None}
 
 
 @router.get("/team-load", response_model=list[TeamLoadRow])
 async def get_team_load(
-    sprint_id: str | None = None, db: AsyncSession = Depends(get_db)
+    sprint_id: UUID | None = None, db: AsyncSession = Depends(get_db)
 ) -> list[TeamLoadRow]:
     """Assigned hours against capacity per member. Defaults to the active sprint."""
-    return await DashboardService(db).team_load(sprint_id)
+    return await DashboardService(db).team_load(_key(sprint_id))
 
 
 @router.get("/velocity", response_model=VelocityResponse)
 async def get_velocity(
-    stream_id: str | None = None,
+    stream_id: UUID | None = None,
     limit: int = Query(8, ge=1, le=40),
     db: AsyncSession = Depends(get_db),
 ) -> VelocityResponse:
     """Committed vs completed points per sprint, plus a mean/stdev forecast band."""
-    return await DashboardService(db).velocity_history(stream_id, limit)
+    return await DashboardService(db).velocity_history(_key(stream_id), limit)
 
 
 @router.get("/delivery-summary", response_model=DeliverySummary)
 async def get_delivery_summary(
     days: int = Query(14, ge=1, le=365),
-    stream_id: str | None = None,
+    stream_id: UUID | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> DeliverySummary:
     """Completions per day. Approximate — see the schema docstring."""
-    return await DashboardService(db).delivery_summary(days, stream_id)
+    return await DashboardService(db).delivery_summary(days, _key(stream_id))
 
 
 @router.get("/integrations", response_model=IntegrationHealth)
@@ -121,10 +127,10 @@ async def get_cost_by_stream(
 
 @router.get("/investment", response_model=InvestmentProfileResponse)
 async def get_investment_profile(
-    sprint_id: str | None = None, db: AsyncSession = Depends(get_db)
+    sprint_id: UUID | None = None, db: AsyncSession = Depends(get_db)
 ) -> InvestmentProfileResponse:
     """Story points by work item type, done vs open. Defaults to the active sprint."""
-    return await DashboardService(db).investment_profile(sprint_id)
+    return await DashboardService(db).investment_profile(_key(sprint_id))
 
 
 @router.get("/investment/trend", response_model=InvestmentTrendResponse)
@@ -150,11 +156,11 @@ async def get_workforce_trend(
 @router.get("/flow", response_model=FlowMetrics)
 async def get_flow(
     days: int = Query(30, ge=1, le=365),
-    stream_id: str | None = None,
+    stream_id: UUID | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> FlowMetrics:
     """Throughput, cycle time, lead time and aging WIP from the event log."""
-    return await DashboardService(db).flow_metrics(days, stream_id)
+    return await DashboardService(db).flow_metrics(days, _key(stream_id))
 
 
 @router.get("/llm-usage")
@@ -208,7 +214,7 @@ def summarize_usage(rows: Sequence[Any], days: int, budget: int = 0) -> dict:
 
 @router.get("/roadmap", response_model=RoadmapResponse)
 async def get_roadmap(
-    stream_id: str | None = None, db: AsyncSession = Depends(get_db)
+    stream_id: UUID | None = None, db: AsyncSession = Depends(get_db)
 ) -> RoadmapResponse:
     """Feature spans derived from their tasks' sprint dates."""
-    return await DashboardService(db).roadmap(stream_id)
+    return await DashboardService(db).roadmap(_key(stream_id))
