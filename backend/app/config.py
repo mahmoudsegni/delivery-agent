@@ -157,6 +157,10 @@ class Settings(BaseSettings):
     gitlab_url: str = "https://gitlab.com"   # instance root; the provider appends /api/v4
     gitlab_project: str = ""                 # "group/project" or a numeric project id
     gitlab_token: str = ""                   # personal / project access token, read_api scope
+    # Optional: lets a GitLab webhook (POST /api/v1/webhooks/gitlab) trigger an
+    # instant backlog sync. The webhook's secret token (X-Gitlab-Token), or its
+    # whsec_ signing token (webhook-signature HMAC of id + timestamp + body).
+    gitlab_webhook_secret: str = ""
 
     tfs_sync_interval: int = 300  # periodic pull interval (seconds)
     # Whether the periodic beat job auto-pulls from the external task provider.

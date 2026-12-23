@@ -149,6 +149,55 @@ async def azure_devops_webhook(request: Request) -> dict[str, str]:
     return {"status": "sync_scheduled"}
 
 
+def _gitlab_signed_ok(request: Request, body: bytes, token: str) -> bool:
+    """Standard Webhooks: ``webhook-signature: v1,<base64>`` = HMAC-SHA256 over
+    ``"{webhook-id}.{webhook-timestamp}.{body}"`` with the base64-decoded ``whsec_`` key.
+
+    The header may list several space-separated signatures; any may match. Bytes
+    for compare_digest: a non-ASCII header would make it raise on str.
+    """
+    try:
+        key = base64.b64decode(token.removeprefix("whsec_"), validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    # A bare "whsec_" is an EMPTY key — a client that knows the scheme could sign with it.
+    if not key:
+        return False
+    headers = request.headers
+    head = f"{headers.get('webhook-id', '')}.{headers.get('webhook-timestamp', '')}.".encode()
+    expected = b"v1," + base64.b64encode(hmac.new(key, head + body, hashlib.sha256).digest())
+    return any(
+        hmac.compare_digest(sig.encode(), expected)
+        for sig in headers.get("webhook-signature", "").split(" ")
+    )
+
+
+@router.post("/gitlab")
+async def gitlab_webhook(request: Request) -> dict[str, str]:
+    """A GitLab issue event → schedule a backlog sync (the #84 shape).
+
+    Settings → Webhooks, tick *Issues events* (newer GitLab: *Work item events*;
+    the header is ``X-Gitlab-Event: Issue Hook`` — an open, close, reopen or edit,
+    and a label or milestone change is an edit). ``GITLAB_WEBHOOK_SECRET`` is the
+    webhook's secret token (``X-Gitlab-Token``, the ADO shape) or its ``whsec_``
+    signing token (``webhook-signature`` HMAC). 200 — GitLab counts anything else
+    as a failure and disables the webhook after four in a row. No skew check: a
+    replay only queues one more idempotent sync. The payload is never parsed.
+    """
+    if settings.integration_provider != "gitlab" or not settings.gitlab_webhook_secret:
+        raise HTTPException(503, "GitLab provider or webhook secret not configured")
+    secret = settings.gitlab_webhook_secret
+    if secret.startswith("whsec_"):
+        if not _gitlab_signed_ok(request, await request.body(), secret):
+            raise HTTPException(401, "Bad signature")
+    elif not _shared_secret_ok(request.headers, secret, "X-Gitlab-Token"):
+        raise HTTPException(401, "Bad shared secret")
+    # ponytail: like every provider route, one sync per event — a bulk edit fires
+    # one event per issue; coalesce (a Redis "sync pending" flag) if that floods the worker.
+    sync_tfs_tasks.delay()
+    return {"status": "sync_scheduled"}
+
+
 @router.post("/webex")
 async def webex_webhook(request: Request, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
     """Signed Webex ``messages.created`` → answer a command in that room (#112, #134),

@@ -53,6 +53,7 @@ x-backend-env: &backend-env
   GITLAB_URL: ${GITLAB_URL:-https://gitlab.com}
   GITLAB_PROJECT: ${GITLAB_PROJECT:-}
   GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+  GITLAB_WEBHOOK_SECRET: ${GITLAB_WEBHOOK_SECRET:-}
   # Periodic external-task auto-sync. Off by default (the mock provider
   # floods the DB). Set TASK_SYNC_ENABLED=true to schedule the pull.
   TASK_SYNC_ENABLED: ${TASK_SYNC_ENABLED:-false}

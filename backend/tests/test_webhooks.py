@@ -256,3 +256,132 @@ def test_ado_webhook_bypasses_the_passcode_gate(client, dispatched, ado_on):
     finally:
         settings.passcode = ""
     assert dispatched == [1]
+
+
+# --- GitLab webhook (issue #173): the secret token is ADO's shape; the whsec_
+# signing token is Standard Webhooks — HMAC-SHA256 over "{id}.{timestamp}.{body}"
+# with the base64-decoded key, sent as "webhook-signature: v1,<base64>".
+
+GITLAB_BODY = b'{"object_kind":"issue","object_attributes":{"action":"update"}}'
+KEY = b"wh-sec"
+
+
+def _whsec(key: bytes) -> str:
+    return "whsec_" + base64.b64encode(key).decode()
+
+
+def _signed(key: bytes, msg_id: str, ts: str, body: bytes = GITLAB_BODY) -> str:
+    mac = hmac.new(key, f"{msg_id}.{ts}.".encode() + body, hashlib.sha256).digest()
+    return "v1," + base64.b64encode(mac).decode()
+
+
+def _post_gitlab(client, headers, body: bytes = GITLAB_BODY):
+    return client.post("/api/v1/webhooks/gitlab", content=body, headers=headers)
+
+
+@pytest.fixture()
+def gitlab_on():
+    before = (settings.integration_provider, settings.gitlab_webhook_secret)
+    settings.integration_provider, settings.gitlab_webhook_secret = "gitlab", SECRET
+    yield
+    settings.integration_provider, settings.gitlab_webhook_secret = before
+
+
+@pytest.fixture()
+def gitlab_signed(gitlab_on):
+    settings.gitlab_webhook_secret = _whsec(KEY)
+    return {"webhook-id": "f5e5f430", "webhook-timestamp": "1744578123"}
+
+
+def test_gitlab_secret_token_schedules_sync(client, dispatched, gitlab_on):
+    r = _post_gitlab(client, {"X-Gitlab-Token": SECRET, "X-Gitlab-Event": "Issue Hook"})
+    assert r.status_code == 200 and r.json() == {"status": "sync_scheduled"}
+    assert dispatched == [1]
+
+
+def test_gitlab_secret_token_rejects_every_other_shape(client, dispatched, gitlab_on):
+    signed = {  # a webhook-signature authenticates nothing in secret-token mode
+        "webhook-signature": _signed(KEY, "f5e5f430", "1744578123"),
+        "webhook-id": "f5e5f430",
+        "webhook-timestamp": "1744578123",
+    }
+    for headers in (
+        {"X-Gitlab-Token": "other"},
+        {},
+        {"X-Gitlab-Token": SECRET + " "},  # exact, no trim
+        {"X-Gitlab-Token": "é".encode("latin-1")},  # 401, not a crash
+        signed,
+    ):
+        r = _post_gitlab(client, headers)
+        assert r.status_code == 401 and r.json()["detail"] == "Bad shared secret"
+    assert dispatched == []
+
+
+def test_gitlab_without_provider_or_secret_is_503(client, dispatched, gitlab_on):
+    good = {"X-Gitlab-Token": SECRET}
+    settings.gitlab_webhook_secret = ""  # provider on, secret missing
+    assert _post_gitlab(client, good).status_code == 503
+    settings.gitlab_webhook_secret = SECRET
+    for provider in ("mock", "github", "tfs"):
+        settings.integration_provider = provider
+        assert _post_gitlab(client, good).status_code == 503
+    assert dispatched == []
+
+
+def test_gitlab_webhook_bypasses_the_passcode_gate(client, dispatched, gitlab_on):
+    settings.passcode = "sesame"
+    try:
+        assert _post_gitlab(client, {"X-Gitlab-Token": SECRET}).status_code == 200
+    finally:
+        settings.passcode = ""
+    assert dispatched == [1]
+
+
+def test_gitlab_signing_token_verifies_the_standard_webhooks_hmac(
+    client, dispatched, gitlab_signed
+):
+    sig = _signed(KEY, "f5e5f430", "1744578123")
+    r = _post_gitlab(client, {**gitlab_signed, "webhook-signature": sig})
+    assert r.status_code == 200 and r.json() == {"status": "sync_scheduled"}
+    assert dispatched == [1]
+
+
+def test_gitlab_signing_token_accepts_any_listed_signature(client, dispatched, gitlab_signed):
+    good = _signed(KEY, "f5e5f430", "1744578123")
+    r = _post_gitlab(client, {**gitlab_signed, "webhook-signature": f"v1,bogus {good} v1,other"})
+    assert r.status_code == 200
+    assert dispatched == [1]
+
+
+def test_gitlab_signing_token_rejects_tampering(client, dispatched, gitlab_signed):
+    def sig(body=GITLAB_BODY, msg_id="f5e5f430", ts="1744578123", key=KEY):
+        return _signed(key, msg_id, ts, body)
+
+    good = sig()
+    for headers in (
+        {},  # no headers
+        {"webhook-signature": good},  # right signature, but no id / timestamp headers
+        {**gitlab_signed, "webhook-signature": sig(body=b"other body")},
+        {**gitlab_signed, "webhook-signature": sig(msg_id="other")},
+        {**gitlab_signed, "webhook-signature": sig(ts="0")},
+        {**gitlab_signed, "webhook-signature": sig(key=b"other key")},
+        # a GitHub-style sha256= prefix is not this vendor's format even with the digest right
+        {**gitlab_signed, "webhook-signature": "sha256=" + good.removeprefix("v1,")},
+        {**gitlab_signed, "webhook-signature": "v1,bogus " + sig(body=b"other body")},
+        # latin-1 bytes on the wire: a bytes compare, 401 and no TypeError
+        {**gitlab_signed, "webhook-signature": "é".encode("latin-1")},
+    ):
+        r = _post_gitlab(client, headers)
+        assert r.status_code == 401 and r.json()["detail"] == "Bad signature"
+    assert dispatched == []
+
+
+def test_gitlab_signing_token_with_a_bad_key_is_401(client, dispatched, gitlab_signed):
+    headers = {**gitlab_signed, "webhook-signature": _signed(KEY, "f5e5f430", "1744578123")}
+    for token in ("whsec_not base64!!", "whsec_"):
+        settings.gitlab_webhook_secret = token
+        assert _post_gitlab(client, headers).status_code == 401
+    # a bare "whsec_" is an EMPTY key: the signature it would compute must not pass either
+    headers["webhook-signature"] = _signed(b"", "f5e5f430", "1744578123")
+    assert _post_gitlab(client, headers).status_code == 401
+    assert dispatched == []
