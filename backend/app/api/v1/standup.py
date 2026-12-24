@@ -28,7 +28,7 @@ class LinkCodeResponse(BaseModel):
 
 
 class SubmitEntryRequest(BaseModel):
-    member_id: str
+    member_id: UUID  # typed like every other key: pydantic refuses a typo before the lookup
     yesterday: str = Field(..., min_length=1)
     today: str = Field(..., min_length=1)
     blockers: str | None = None
@@ -122,7 +122,7 @@ async def submit_entry(
 
     try:
         complete = await StandupService(db).submit_entry(
-            str(round_id), body.member_id, body.yesterday, body.today, body.blockers
+            str(round_id), str(body.member_id), body.yesterday, body.today, body.blockers
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
