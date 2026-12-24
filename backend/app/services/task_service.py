@@ -8,7 +8,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.config import settings, team_today
 from app.integrations.task_provider import TaskProvider
 from app.models.sprint import Sprint
 from app.models.stream import Stream
@@ -392,7 +392,9 @@ class TaskService:
         existing = {s.name: s for s in existing_rows.scalars().all()}
 
         stream_id = await self._external_stream_id()
-        today = datetime.now(timezone.utc).date()
+        # The team's calendar day, not the container's UTC one (#132's rule):
+        # at 08:00 in Tokyo a sprint that starts today is already active.
+        today = team_today()
         touched: dict[str, Sprint] = {}
 
         for name, ext in by_name.items():
