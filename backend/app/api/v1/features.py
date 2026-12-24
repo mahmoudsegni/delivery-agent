@@ -8,12 +8,13 @@ so the authoring form can offer a Feature dropdown with inline "add".
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models.feature import Feature
+from app.models.stream import Stream
 from app.schemas.feature import FeatureCreate, FeatureListResponse, FeatureResponse
 
 router = APIRouter(prefix="/features", tags=["features"])
@@ -43,6 +44,15 @@ async def create_feature(
     db: AsyncSession = Depends(get_db),
 ) -> FeatureResponse:
     """Create a new feature (used by the form's inline '+ New feature')."""
+    if data.stream_id:
+        # Lookup first: a stream that does not exist would otherwise fail the
+        # FK at commit as a 500; the modal shows this detail.
+        stream = await db.get(Stream, str(data.stream_id))
+        if stream is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Stream not found: {data.stream_id}",
+            )
     feature = Feature(
         name=data.name,
         description=data.description,

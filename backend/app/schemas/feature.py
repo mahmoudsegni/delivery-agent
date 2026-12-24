@@ -9,6 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 class FeatureCreate(BaseModel):
     """Schema for creating a new feature."""
 
+    # "   " is not a name: stripped first, so min_length sees the real length.
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str = Field(..., min_length=1, max_length=200)
     description: str | None = None
     stream_id: UUID | None = None
