@@ -1,8 +1,9 @@
 """Portfolio (executive) endpoint: cross-stream status + escalations.
 
 The executive altitude is deliberately number-light: streams carry qualitative
-status/direction only, and the escalations list is the set of proposals that
-exceed a single PM (scope in {stream, portfolio}) or are explicitly escalated.
+status/direction only, and the escalations list is the set of OPEN proposals
+that exceed a single PM (scope in {stream, portfolio}) or are explicitly
+escalated.
 That where-clause is the structural guarantee for Phase 1 criterion A.
 """
 
@@ -21,7 +22,7 @@ router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 
 @router.get("", response_model=PortfolioResponse)
 async def get_portfolio(db: AsyncSession = Depends(get_db)) -> PortfolioResponse:
-    """Streams with derived qualitative status/direction + the escalations list."""
+    """Streams with derived qualitative status/direction + the open escalations list."""
     stream_service = StreamService(db)
     confidence = ConfidenceService(db)
 
@@ -45,6 +46,10 @@ async def get_portfolio(db: AsyncSession = Depends(get_db)) -> PortfolioResponse
     # Escalations: above a single PM's altitude. This filter is the structural
     # reason cross-stream/escalated proposals surface ONLY here and never in a
     # stream's operational queue (criterion A).
+    # Open ones only — the decision queue's rule (exec.decision_items): the
+    # page says "No open escalations" when this is empty and its Approve /
+    # Decline buttons refuse any other state, so a decided row used to sit
+    # here forever.
     result = await db.execute(
         select(Proposal)
         .where(
@@ -53,6 +58,7 @@ async def get_portfolio(db: AsyncSession = Depends(get_db)) -> PortfolioResponse
                 Proposal.escalated.is_(True),
             )
         )
+        .where(Proposal.state == "pending_review")
         .order_by(Proposal.created_at.desc())
     )
     escalations = [
