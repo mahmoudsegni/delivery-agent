@@ -7,9 +7,9 @@ Telegram client is recorded, never sent.
 """
 
 import uuid
-from datetime import date, timedelta
+from datetime import timedelta
 
-from app.config import settings
+from app.config import settings, team_today
 from app.integrations import notify
 from app.models.sprint import Sprint
 from app.models.team import TeamMember
@@ -77,8 +77,8 @@ class FakeRedis:
 
 def _sprint(name="Sprint 2403", days_left=10):
     return Sprint(id=str(uuid.uuid4()), name=name,
-                  start_date=date.today() - timedelta(days=4),
-                  end_date=date.today() + timedelta(days=days_left),
+                  start_date=team_today() - timedelta(days=4),
+                  end_date=team_today() + timedelta(days=days_left),
                   status="active")
 
 

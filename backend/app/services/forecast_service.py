@@ -9,11 +9,13 @@ new deps, no LLM.
 
 import math
 import random
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings, team_today
 from app.models.task import Task
 from app.services.sprint_service import SprintService
 
@@ -82,11 +84,12 @@ async def weekly_throughput(db: AsyncSession, weeks: int = 6) -> list[int]:
     Story points when the portfolio uses them, item counts otherwise —
     same rule as ``SprintService.work_units``.
     """
-    today = datetime.now(timezone.utc).date()
+    # The week opens on the team's Monday midnight, not UTC's (09:00 in Tokyo).
+    today = team_today()
     start = datetime.combine(
         today - timedelta(days=today.weekday() + 7 * (weeks - 1)),
         datetime.min.time(),
-        tzinfo=timezone.utc,
+        tzinfo=ZoneInfo(settings.beat_timezone),
     )
     idx = func.floor(
         (func.extract("epoch", LAST_CHANGE) - start.timestamp()) / 604800
@@ -111,5 +114,5 @@ async def forecast(
     sprint = await svc.get_sprint(sprint_id)  # raises SprintNotFoundError
     total, done, unit = await svc.work_units(sprint_id)
     weekly = await weekly_throughput(db)
-    budget = (sprint.end_date - date.today()).days
+    budget = (sprint.end_date - team_today()).days
     return _forecast_payload(weekly, total - done, unit, budget, iterations, seed)

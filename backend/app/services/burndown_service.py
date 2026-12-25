@@ -26,6 +26,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import team_today
 from app.models.confidence import ConfidenceSnapshot
 from app.schemas.sprint import BurndownDataPoint, SprintBurndown
 from app.services.sprint_service import SprintService
@@ -46,7 +47,7 @@ class BurndownService:
 
         snapshots = await self._snapshot_readings(str(sprint_id))
 
-        today = date.today()
+        today = team_today()
         points: list[BurndownDataPoint] = []
         cursor = sprint.start_date
         while cursor <= sprint.end_date:

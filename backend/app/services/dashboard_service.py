@@ -292,7 +292,7 @@ class DashboardService:
             ),
         )
 
-        today = date.today()
+        today = team_today()
         days_remaining = (sprint.end_date - today).days if sprint.end_date else None
 
         factors = None
@@ -786,7 +786,7 @@ class DashboardService:
             (
                 await self.db.execute(
                     select(Sprint)
-                    .where(Sprint.end_date < _utcnow().date())
+                    .where(Sprint.end_date < team_today())
                     .order_by(Sprint.end_date.desc())
                     .limit(sprints - 1)
                 )
@@ -1029,7 +1029,7 @@ class DashboardService:
             )
         aging.sort(key=lambda a: a.days_in_status, reverse=True)
 
-        cfd = self._cumulative_flow(rows, since.date(), date.today())
+        cfd = self._cumulative_flow(rows, since.date(), team_today())
 
         return FlowMetrics(
             days=days,
@@ -1160,5 +1160,5 @@ class DashboardService:
             items=items,
             window_start=min(starts) if starts else None,
             window_end=max(ends) if ends else None,
-            today=date.today(),
+            today=team_today(),
         )

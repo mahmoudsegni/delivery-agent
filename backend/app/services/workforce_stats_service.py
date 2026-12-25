@@ -7,12 +7,14 @@ mutates runs.
 """
 
 import logging
-from datetime import datetime, time, timezone
+from datetime import datetime, time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings, team_today
 from app.models.agent_run import AgentRun
 from app.models.agent_run_event import AgentRunEvent
 from app.models.task import Task
@@ -50,8 +52,9 @@ class WorkforceStatsService:
         )
         total_cost = round(float(total_cost_result.scalar() or 0.0), 2)
 
+        # "Today" opens on the team's midnight, not UTC's (09:00 in Tokyo).
         today_start = datetime.combine(
-            datetime.now(timezone.utc).date(), time.min, tzinfo=timezone.utc
+            team_today(), time.min, tzinfo=ZoneInfo(settings.beat_timezone)
         )
         runs_today_result = await self.db.execute(
             select(func.count())

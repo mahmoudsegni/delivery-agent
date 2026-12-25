@@ -168,7 +168,7 @@ class ConfidenceService:
     async def get_sprint_trend(
         self, sprint_id: str, days: int = 14
     ) -> list[ConfidenceSnapshot]:
-        since = date.today() - timedelta(days=days)
+        since = team_today() - timedelta(days=days)
         result = await self.db.execute(
             select(ConfidenceSnapshot)
             .where(
@@ -285,7 +285,7 @@ class ConfidenceService:
         """Slope of the stored daily mean confidence over the window."""
         if not sprint_ids:
             return "steady"
-        since = date.today() - timedelta(days=days)
+        since = team_today() - timedelta(days=days)
         result = await self.db.execute(
             select(
                 ConfidenceSnapshot.snapshot_date,
@@ -349,7 +349,7 @@ class ConfidenceService:
         sprint_ids = await self._active_sprint_ids()
         if not sprint_ids:
             return []
-        since = date.today() - timedelta(days=days)
+        since = team_today() - timedelta(days=days)
         result = await self.db.execute(
             select(
                 ConfidenceSnapshot.snapshot_date,

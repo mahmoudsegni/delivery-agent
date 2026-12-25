@@ -3,9 +3,8 @@ risky (issue #63); draft a scope-cut proposal when its scope creep crosses the
 threshold (issue #92)."""
 
 import asyncio
-from datetime import date
 
-from app.config import settings
+from app.config import settings, team_today
 from app.integrations.notify import notify_members
 from app.integrations.standup_state import get_redis
 from app.services.dashboard_service import DashboardService
@@ -44,7 +43,7 @@ async def check_sprint_risk() -> dict:
             if await redis.get(key):
                 return {"status": "at_risk", "alerted": False}  # already alerted
 
-            days_left = (sprint.end_date - date.today()).days
+            days_left = (sprint.end_date - team_today()).days
             text = (
                 f"⚠️ Sprint \"{sprint.name}\" at risk: {prob}% on-time · "
                 f"p50 {payload['p50_days']}d vs {days_left}d left"

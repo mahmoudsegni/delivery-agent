@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.config import settings
+from app.config import settings, team_today
 from app.models.confidence import ConfidenceSnapshot
 from app.models.proposal import Proposal
 from app.models.sprint import Sprint
@@ -286,7 +286,7 @@ class SprintService:
         actual_remaining = total_points - float(done)
 
         ideal_remaining = self.ideal_remaining_on(
-            date.today(), sprint.start_date, sprint.end_date, total_points
+            team_today(), sprint.start_date, sprint.end_date, total_points
         )
         return ideal_remaining, actual_remaining
 
