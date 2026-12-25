@@ -3,7 +3,7 @@
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,8 +52,8 @@ class SyncResponse(BaseModel):
 
 @router.get("", response_model=TaskListResponse)
 async def list_tasks(
-    skip: int = 0,
-    limit: int = 50,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1),  # no ceiling: the Board asks for 3000 on purpose
     status: str | None = None,
     priority: str | None = None,
     assignee_id: UUID | None = None,

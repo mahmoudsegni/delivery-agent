@@ -2,6 +2,7 @@
 
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings, team_today
 from app.integrations.task_provider import TaskProvider
+from app.models.feature import Feature
 from app.models.sprint import Sprint
 from app.models.stream import Stream
 from app.models.task import Task
@@ -104,7 +106,7 @@ class TaskService:
             Created Task instance
 
         Raises:
-            HTTPException: 404 if assignee_id provided but team member not found
+            HTTPException: 404 if assignee_id, sprint_id or feature_id names no row
         """
         # Verify assignee exists if provided
         if data.assignee_id:
@@ -123,6 +125,7 @@ class TaskService:
         if task_data.get("assignee_id"):
             task_data["assignee_id"] = str(task_data["assignee_id"])
 
+        await self._check_links(task_data)
         task = Task(**task_data)
         self.db.add(task)
         await self.db.flush()
@@ -141,7 +144,7 @@ class TaskService:
             Updated Task instance
 
         Raises:
-            HTTPException: 404 if task or assignee not found
+            HTTPException: 404 if task, assignee, sprint or feature not found
         """
         task = await self.get_task(task_id)
 
@@ -160,6 +163,8 @@ class TaskService:
             # Convert UUID to string for database
             update_data["assignee_id"] = str(update_data["assignee_id"])
 
+        await self._check_links(update_data)
+
         # Capture the old status BEFORE the setattr loop overwrites it.
         previous_status = task.status
 
@@ -173,6 +178,26 @@ class TaskService:
         await self.db.flush()
 
         return task
+
+    async def _check_links(self, data: dict[str, Any]) -> None:
+        """A sprint / feature id that names no row is a 404 before the write.
+
+        The assignee has always been checked; these two links were not, so a
+        dead dropdown value (a sprint deleted on the Sprint page since the
+        Board tab loaded) failed the FK at commit as a 500. Same rule as the
+        features route (#177). An absent or ``None`` link skips the lookup, so
+        clearing one is never a 404.
+        """
+        for field, model, label in (
+            ("sprint_id", Sprint, "Sprint"),
+            ("feature_id", Feature, "Feature"),
+        ):
+            value = data.get(field)
+            if value and await self.db.get(model, str(value)) is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"{label} not found: {value}",
+                )
 
     def record_status_change(
         self,
