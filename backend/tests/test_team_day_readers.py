@@ -15,6 +15,11 @@ every statement, and a bound date is pinned by its compiled literal-bound SQL.
 Left on the UTC clock on purpose: instants (``_utcnow()``, ``*_at`` stamps), the
 LLM budget's day (``llm_tasks.py``, the author's ``ponytail:`` ceiling) and the
 seed's "today".
+
+#182 moves the Flow page's day buckets (``flow_metrics``) onto the same day: a
+Tokyo team's 08:00 done sat in yesterday's throughput column. Its three readers
+take the instant, so the patched reader answers ``TEAM_DAY`` for "today" and the
+real team day for any other instant.
 """
 
 from datetime import date, datetime, timedelta, timezone
@@ -24,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.config import settings
+from app.config import settings, team_today as real_team_today
 from app.services import burndown_service, confidence_service, dashboard_service
 from app.services import forecast_service, sprint_service, workforce_stats_service
 from app.services.burndown_service import BurndownService
@@ -39,14 +44,20 @@ from test_sprint_risk import _member, _run, _sprint
 
 TEAM_DAY = date(2031, 1, 10)  # a Friday no box will reach
 NOON = datetime(2031, 1, 10, 12, 0, tzinfo=timezone.utc)
+EVENING_UTC = datetime(2031, 1, 4, 15, 30, tzinfo=timezone.utc)  # the 5th in Tokyo
 READERS = (burndown_service, forecast_service, sprint_service, sprint_tasks,
            dashboard_service, confidence_service, workforce_stats_service)
+
+
+def _team_day(now=None):
+    """The patched reader: today is TEAM_DAY, any other instant its real team day."""
+    return TEAM_DAY if now is None else real_team_today(now)
 
 
 @pytest.fixture(autouse=True)
 def _teams_day(monkeypatch):
     for module in READERS:
-        monkeypatch.setattr(module, "team_today", lambda: TEAM_DAY, raising=False)
+        monkeypatch.setattr(module, "team_today", _team_day, raising=False)
 
 
 class _Rows(list):
@@ -196,6 +207,61 @@ async def test_flow_cfd_ends_on_the_team_day(monkeypatch):
     assert (flow.cfd[0].date, flow.cfd[-1].date, flow.cfd[-1].done) == (
         date(2030, 12, 11), TEAM_DAY, 1,
     )
+
+
+def _tokyo_flow(monkeypatch, *answers, now=NOON):
+    """A session under a Tokyo clock: `_utcnow` is `now`, today is its team day."""
+    monkeypatch.setattr(settings, "beat_timezone", "Asia/Tokyo")
+    monkeypatch.setattr(dashboard_service, "_utcnow", lambda: now)
+    monkeypatch.setattr(
+        dashboard_service, "team_today", lambda instant=None: real_team_today(instant or now)
+    )
+    return _Cap(*answers)
+
+
+async def test_flow_throughput_buckets_on_the_team_day(monkeypatch):
+    cap = _tokyo_flow(monkeypatch, [], [0], [(date(2031, 1, 5), 1)], [], [])
+
+    flow = await DashboardService(cap).flow_metrics(days=30)
+
+    day = "date(timezone('Asia/Tokyo', task_status_events.changed_at))"
+    sql = _sql(cap.statements[2])
+    assert sql.startswith(f"SELECT {day} AS day,") and sql.count(day) == 2  # SELECT, GROUP BY
+    assert [(b.date, b.count) for b in flow.throughput] == [(date(2031, 1, 5), 1)]
+
+
+async def test_flow_completed_on_is_the_team_day(monkeypatch):
+    earlier = EVENING_UTC - timedelta(days=1)
+    events = [
+        ("t1", "in_progress", earlier, "sync", "Saved addresses", None),
+        ("t1", "done", EVENING_UTC, "sync", "Saved addresses", None),
+    ]
+    cap = _tokyo_flow(monkeypatch, [], [2], [], events, [])
+
+    flow = await DashboardService(cap).flow_metrics(days=30)
+
+    assert [(i.task_id, i.completed_on) for i in flow.items] == [("t1", date(2031, 1, 5))]
+
+
+async def test_flow_cfd_dates_events_and_the_window_edge_on_the_team_day(monkeypatch):
+    # 03:00 on the 11th in Tokyo: the 30-day window opens on the 12th there.
+    now = datetime(2031, 1, 10, 18, 0, tzinfo=timezone.utc)
+    in_progress = ("t1", "in_progress", EVENING_UTC, "sync", "Saved addresses", None)
+    cap = _tokyo_flow(monkeypatch, [], [1], [], [in_progress], [], now=now)
+
+    flow = await DashboardService(cap).flow_metrics(days=30)
+
+    in_progress_on = {c.date: c.in_progress for c in flow.cfd}
+    assert (flow.cfd[0].date, flow.cfd[-1].date) == (date(2030, 12, 12), date(2031, 1, 11))
+    assert (in_progress_on[date(2031, 1, 4)], in_progress_on[date(2031, 1, 5)]) == (0, 1)
+
+
+async def test_flow_history_starts_on_the_team_day(monkeypatch):
+    cap = _tokyo_flow(monkeypatch, [EVENING_UTC], [1], [], [], [])
+
+    flow = await DashboardService(cap).flow_metrics(days=30)
+
+    assert flow.history_starts == date(2031, 1, 5)
 
 
 async def test_roadmap_today_is_the_team_day():

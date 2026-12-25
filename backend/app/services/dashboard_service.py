@@ -22,7 +22,7 @@ from typing import Any, Iterable, Sequence
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import team_today
+from app.config import settings, team_today
 from app.models.agent_run import AgentRun
 from app.models.brief import Brief
 from app.models.confidence import ConfidenceSnapshot
@@ -917,7 +917,11 @@ class DashboardService:
                 )
 
         # --- throughput: transitions INTO done, per day ---
-        done_day = func.date(TaskStatusEvent.changed_at).label("day")
+        # The team's calendar day of the instant — config.team_today's rule in
+        # SQL. date(changed_at) answered the UTC day, so at 08:00 in Tokyo a
+        # done sat in yesterday's column while the window's edges read today.
+        team_day = func.timezone(settings.beat_timezone, TaskStatusEvent.changed_at)
+        done_day = func.date(team_day).label("day")
         thr_stmt = (
             select(done_day, func.count(TaskStatusEvent.id))
             .where(
@@ -999,7 +1003,7 @@ class DashboardService:
                         task_id=task_id,
                         title=title,
                         days=cycle_days,
-                        completed_on=changed_at.date(),
+                        completed_on=team_today(changed_at),
                     )
                 )
 
@@ -1029,11 +1033,11 @@ class DashboardService:
             )
         aging.sort(key=lambda a: a.days_in_status, reverse=True)
 
-        cfd = self._cumulative_flow(rows, since.date(), team_today())
+        cfd = self._cumulative_flow(rows, team_today(since), team_today())
 
         return FlowMetrics(
             days=days,
-            history_starts=real_start.date() if real_start else None,
+            history_starts=team_today(real_start) if real_start else None,
             backfilled_only=any_real == 0,
             throughput=throughput,
             cycle_time_p50=_percentile(cycles, 0.50),
@@ -1066,7 +1070,7 @@ class DashboardService:
         # (task_id -> [(day, status)]), chronological.
         history: dict[str, list[tuple[date, str]]] = {}
         for task_id, to_status, changed_at, _source, _title, _created in rows:
-            history.setdefault(task_id, []).append((changed_at.date(), to_status))
+            history.setdefault(task_id, []).append((team_today(changed_at), to_status))
 
         out: list[StatusCount] = []
         cursor = start
