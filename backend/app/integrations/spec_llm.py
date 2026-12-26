@@ -1,12 +1,10 @@
-"""Groom/triage LLM helpers, shared across coding-agent adapters.
+"""Groom/triage LLM helpers, the ONE copy shared by both coding-agent adapters.
 
-Extracted (by copy) from ``AzureDevOpsCodingAgent.groom``/``triage`` so agents
-that don't speak the Pushes API (e.g. the workspace-based Claude Code agent)
-can reuse the exact same spec grooming + triage behaviour without inheriting
-the Azure adapter. Same prompts, same structured outputs, same graceful
-fallbacks: a groom LLM failure degrades to a templated spec and a triage
-failure defaults to suitable=True at low confidence — the loop never dies on
-LLM flakiness.
+``AzureDevOpsCodingAgent`` and the workspace-based ``ClaudeCodeCodingAgent``
+both delegate ``groom`` / ``triage`` here, so the prompts and the graceful
+fallbacks live in one place — a groom LLM failure degrades to a templated spec
+and a triage failure defaults to suitable=True at low confidence; the loop
+never dies on LLM flakiness.
 
 The LLM provider is imported lazily so importing this module never needs a key.
 """

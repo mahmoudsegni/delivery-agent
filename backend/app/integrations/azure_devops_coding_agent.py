@@ -22,7 +22,6 @@ import logging
 import httpx
 from pydantic import BaseModel
 
-from app.config import settings
 from app.integrations.coding_agent import (
     AgentRunResult,
     AgentSpec,
@@ -49,19 +48,6 @@ class _FileChange(BaseModel):
 class _Changeset(BaseModel):
     commit_message: str
     changes: list[_FileChange] = []
-
-
-class _GroomOut(BaseModel):
-    summary: str
-    acceptance: list[str] = []
-    target_dirs: list[str] = []
-    include_tests: bool = True
-
-
-class _TriageOut(BaseModel):
-    suitable: bool
-    reason: str
-    confidence: str = "medium"
 
 
 class AzureDevOpsCodingAgent(CodingAgent):
@@ -113,53 +99,16 @@ class AzureDevOpsCodingAgent(CodingAgent):
 
     # ---- CodingAgent interface ----
     async def groom(self, task: dict) -> AgentSpec:
-        try:
-            provider = await self._llm()
-            out = await provider.complete_structured(
-                messages=[
-                    {"role": "system", "content": "You groom delivery work items into executable specs. Be concrete."},
-                    {"role": "user", "content": (
-                        f"Title: {task.get('title')}\nDescription: {task.get('description')}\n"
-                        f"Technology: {task.get('technology')}\n"
-                        "Produce a build spec: summary, acceptance criteria, target_dirs, include_tests."
-                    )},
-                ],
-                response_model=_GroomOut,
-            )
-            return AgentSpec(
-                task_id=str(task["id"]),
-                summary=out.summary,
-                acceptance=out.acceptance,
-                target_dirs=out.target_dirs,
-                include_tests=out.include_tests or settings.require_tests,
-                notes=task.get("description"),
-            )
-        except Exception as exc:  # noqa: BLE001 - degrade to a templated spec
-            logger.warning("groom LLM failed, using template: %s", exc)
-            return AgentSpec(
-                task_id=str(task["id"]),
-                summary=f"Implement: {task.get('title')}",
-                acceptance=["Implements the work item", "Tests added", "CI green"],
-                target_dirs=[],
-                include_tests=settings.require_tests,
-                notes=task.get("description"),
-            )
+        # One copy of the prompts and the fallbacks (spec_llm's); the lazy import
+        # keeps constructing this adapter free of an LLM key.
+        from app.integrations import spec_llm
+
+        return await spec_llm.groom_task(task)
 
     async def triage(self, task: dict, spec: AgentSpec) -> Suitability:
-        try:
-            provider = await self._llm()
-            out = await provider.complete_structured(
-                messages=[
-                    {"role": "system", "content": "Classify whether a coding agent should attempt this task. Favor well-scoped, low-ambiguity, test-covered work."},
-                    {"role": "user", "content": f"Spec: {spec.summary}\nAcceptance: {spec.acceptance}"},
-                ],
-                response_model=_TriageOut,
-            )
-            conf = out.confidence if out.confidence in ("low", "medium", "high") else "medium"
-            return Suitability(suitable=out.suitable, reason=out.reason, confidence=conf)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("triage LLM failed, defaulting suitable=True: %s", exc)
-            return Suitability(suitable=True, reason="Default triage (LLM unavailable).", confidence="low")
+        from app.integrations import spec_llm
+
+        return await spec_llm.triage_spec(task, spec)
 
     async def _generate_changeset(self, spec: AgentSpec, prior: str | None = None) -> _Changeset:
         provider = await self._llm()
