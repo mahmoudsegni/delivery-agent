@@ -28,7 +28,7 @@ from urllib.parse import quote
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.config import settings, team_today
 from app.models.proposal import Proposal
 from app.models.sprint import Sprint
 from app.models.task import Task
@@ -259,7 +259,7 @@ class AgentAnalysisService:
         as_of = await self._data_as_of()
         members = await self._members()
         sprints = await self._sprints()
-        current = self._current_sprint(sprints, as_of.date())
+        current = self._current_sprint(sprints, team_today(as_of))
         load = await self._open_load(current.id if current else None)
 
         # Prorate overload flags by dated absences in the current sprint.
@@ -490,7 +490,7 @@ class AgentAnalysisService:
         if not picked:
             raise ValueError(ai_note or "The model drafted nothing for the unrefined items — try again.")
         report = {
-            "id": f"REFINE-{as_of.strftime('%Y%m%d')}",
+            "id": f"REFINE-{team_today(as_of):%Y%m%d}",
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "dataAsOf": as_of.isoformat(),
             "unrefined": len(blank),
@@ -564,9 +564,10 @@ class AgentAnalysisService:
     # ------------------------------------------------------------------
     async def plan_sprint(self) -> dict[str, Any]:
         as_of = await self._data_as_of()
-        # Sprint boundaries are judged at the data's date, not the wall clock,
-        # so an older dump doesn't count a not-yet-synced sprint as "0 done".
-        today = as_of.date()
+        # Sprint boundaries are judged at the data's day in the team's zone, not
+        # the wall clock, so an older dump doesn't count a not-yet-synced sprint as
+        # "0 done" — and at 08:00 in Tokyo the team's day is not the UTC one.
+        today = team_today(as_of)
         members = await self._members()
         sprints = await self._sprints()
         current = self._current_sprint(sprints, today)
@@ -739,12 +740,13 @@ class AgentAnalysisService:
     # ------------------------------------------------------------------
     async def assess_release(self, sprint_id: str | None = None) -> dict[str, Any]:
         as_of = await self._data_as_of()
+        today = team_today(as_of)
         members = await self._members()
         sprints = await self._sprints()
         if sprint_id:
             sprint = next((s for s in sprints if s.id == sprint_id), None)
         else:
-            sprint = self._release_candidate(sprints, as_of.date())
+            sprint = self._release_candidate(sprints, today)
         if sprint is None:
             raise ValueError("No sprint found to assess. Sync sprints from Azure DevOps first.")
 
@@ -759,7 +761,7 @@ class AgentAnalysisService:
         waiting = [t for t in items if t.status == "review"]
         unowned = [t for t in items if t.status != "done" and not t.assignee_id]
         completion = round(len(done) / len(items) * 100) if items else 0
-        days_left = (sprint.end_date - as_of.date()).days
+        days_left = (sprint.end_date - today).days
 
         if high_bugs or on_hold or completion < 80:
             status = "NOT_READY"

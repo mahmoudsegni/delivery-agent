@@ -8,6 +8,8 @@ the three cloud providers go through the sibling provider tests' fake transports
 """
 import asyncio
 import json
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -131,6 +133,23 @@ async def test_an_empty_model_answer_raises_with_its_note(saved):
     with pytest.raises(ValueError, match="AI suggestions unavailable"):
         await service([row("4130", "Blank")]).draft_acceptance_criteria()
     assert saved["save"] == []
+
+
+async def test_the_drafts_id_is_dated_on_the_team_day(saved, monkeypatch):
+    monkeypatch.setattr(settings, "beat_timezone", "Asia/Tokyo")
+    monkeypatch.setattr(
+        AgentAnalysisService,
+        "_data_as_of",
+        AsyncMock(return_value=datetime(2031, 1, 4, 15, 30, tzinfo=timezone.utc)),
+    )
+    saved["answers"] = {
+        "items": [{"item": "#4131", "description": "D", "acceptance_criteria": ["a"]}]
+    }
+
+    s = AgentAnalysisService(StmtSession([FakeResult(rows=[row("4131", "Storefront badges")])]))
+    report = (await s.draft_acceptance_criteria())["report"]
+
+    assert report["id"] == "REFINE-20310105"  # 15:30Z on the 4th is the 5th in Tokyo
 
 
 async def test_demo_mode_replays_the_three_seeded_unrefined_items(monkeypatch):

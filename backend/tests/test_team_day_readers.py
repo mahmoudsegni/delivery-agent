@@ -20,6 +20,11 @@ seed's "today".
 Tokyo team's 08:00 done sat in yesterday's throughput column. Its three readers
 take the instant, so the patched reader answers ``TEAM_DAY`` for "today" and the
 real team day for any other instant.
+
+#183 gives the analyses' ``as_of`` day the same rule: ``detect_blockers_data``,
+``plan_sprint`` and ``assess_release`` judged sprint boundaries on the UTC
+calendar day of a data-freshness instant while the sprint dates they compared
+against were team-calendar dates.
 """
 
 from datetime import date, datetime, timedelta, timezone
@@ -30,8 +35,14 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.config import settings, team_today as real_team_today
-from app.services import burndown_service, confidence_service, dashboard_service
+from app.services import (
+    agent_analysis_service,
+    burndown_service,
+    confidence_service,
+    dashboard_service,
+)
 from app.services import forecast_service, sprint_service, workforce_stats_service
+from app.services.agent_analysis_service import AgentAnalysisService
 from app.services.burndown_service import BurndownService
 from app.services.confidence_service import ConfidenceService
 from app.services.dashboard_service import DashboardService
@@ -45,8 +56,8 @@ from test_sprint_risk import _member, _run, _sprint
 TEAM_DAY = date(2031, 1, 10)  # a Friday no box will reach
 NOON = datetime(2031, 1, 10, 12, 0, tzinfo=timezone.utc)
 EVENING_UTC = datetime(2031, 1, 4, 15, 30, tzinfo=timezone.utc)  # the 5th in Tokyo
-READERS = (burndown_service, forecast_service, sprint_service, sprint_tasks,
-           dashboard_service, confidence_service, workforce_stats_service)
+READERS = (agent_analysis_service, burndown_service, forecast_service, sprint_service,
+           sprint_tasks, dashboard_service, confidence_service, workforce_stats_service)
 
 
 def _team_day(now=None):
@@ -299,6 +310,81 @@ async def test_portfolio_trend_window_opens_on_the_team_day(monkeypatch):
     assert await ConfidenceService(cap).get_portfolio_trend() == []
 
     assert "confidence_snapshots.snapshot_date >= '2030-12-27'" in _sql(cap.statements[0])
+
+
+# --- the analyses' "as of" day ------------------------------------------------
+
+
+class _Stop(Exception):
+    """Raised by a recorder so an analysis stops at the line under test."""
+
+
+def _tokyo_as_of(monkeypatch, *answers):
+    """A Tokyo clock with the data as of EVENING_UTC (the 5th there, the 4th in
+    UTC), then the session's answers. `_data_as_of` clamps a future change to
+    the wall clock, so it is replaced rather than fed."""
+    monkeypatch.setattr(settings, "beat_timezone", "Asia/Tokyo")
+    monkeypatch.setattr(AgentAnalysisService, "_data_as_of", AsyncMock(return_value=EVENING_UTC))
+    return _Cap(*answers)
+
+
+def _recording_current_sprint(monkeypatch):
+    seen = []
+
+    def record(sprints, today):
+        seen.append(today)
+        raise _Stop
+
+    monkeypatch.setattr(AgentAnalysisService, "_current_sprint", staticmethod(record))
+    return seen
+
+
+async def test_blockers_pick_the_current_sprint_on_the_team_day(monkeypatch):
+    seen = _recording_current_sprint(monkeypatch)
+
+    with pytest.raises(_Stop):
+        await AgentAnalysisService(_tokyo_as_of(monkeypatch, [], [])).detect_blockers_data()
+
+    assert seen == [date(2031, 1, 5)]
+
+
+async def test_sprint_plan_judges_the_boundaries_on_the_team_day(monkeypatch):
+    seen = _recording_current_sprint(monkeypatch)
+
+    with pytest.raises(_Stop):
+        await AgentAnalysisService(_tokyo_as_of(monkeypatch, [], [])).plan_sprint()
+
+    assert seen == [date(2031, 1, 5)]
+
+
+def _release_ai(monkeypatch):
+    ai = AsyncMock(return_value=({}, None))
+    monkeypatch.setattr(AgentAnalysisService, "_ai", ai)
+    monkeypatch.setattr(AgentAnalysisService, "_save", AsyncMock(return_value="p1"))
+    return ai
+
+
+async def test_a_sprint_starting_on_the_team_day_can_be_assessed(monkeypatch):
+    _release_ai(monkeypatch)
+    sprint = SimpleNamespace(
+        id="s1", name="Loyalty Sprint 2403", start_date=date(2031, 1, 5), end_date=date(2031, 1, 19)
+    )
+
+    out = await AgentAnalysisService(_tokyo_as_of(monkeypatch, [], [sprint], [])).assess_release()
+
+    assert out["report"]["version"] == "Loyalty Sprint 2403"
+
+
+async def test_release_days_left_counts_from_the_team_day(monkeypatch):
+    ai = _release_ai(monkeypatch)
+    sprint = SimpleNamespace(
+        id="s1", name="Loyalty Sprint 2403", start_date=date(2031, 1, 1), end_date=date(2031, 1, 8)
+    )
+
+    await AgentAnalysisService(_tokyo_as_of(monkeypatch, [], [sprint], [])).assess_release()
+
+    # The 5th to the 8th in Tokyo; the UTC clock would say the 4th, so 4.
+    assert '"daysLeft": 3' in ai.call_args.args[0]
 
 
 # --- workforce ----------------------------------------------------------------
