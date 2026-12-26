@@ -16,13 +16,14 @@ class TelegramClient:
         token: str,
         base_url: str = "https://api.telegram.org",
         timeout: float = 35.0,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self._token = token
         self._base = f"{base_url}/bot{token}"
         self._timeout = timeout
+        self._transport = transport  # tests inject httpx.MockTransport
 
     async def _post(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
             resp = await client.post(f"{self._base}/{method}", json=payload)
             resp.raise_for_status()
             return resp.json()
@@ -35,7 +36,7 @@ class TelegramClient:
         if offset is not None:
             payload["offset"] = offset
         # Client timeout must exceed the long-poll timeout.
-        async with httpx.AsyncClient(timeout=timeout + 10) as client:
+        async with httpx.AsyncClient(timeout=timeout + 10, transport=self._transport) as client:
             resp = await client.post(f"{self._base}/getUpdates", json=payload)
             resp.raise_for_status()
             return resp.json().get("result", [])
