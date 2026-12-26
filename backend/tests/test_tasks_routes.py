@@ -327,6 +327,46 @@ def test_update_same_status_logs_no_event():
     assert session.adds == []
 
 
+# ---- PATCH re-arms a skipped task (#185) -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("description", "Clear now"), ("title", "Renamed"), ("technology", "Go"), ("story_points", 5)],
+    ids=["description", "title", "technology", "story_points"],
+)
+def test_update_rearms_a_skipped_task_when_a_triage_input_changes(pushes, field, value):
+    task = _task(3, autopilot_state="skipped")  # _task pins description=None
+    task.description = "vague"
+    res, _ = _call("PATCH", f"{URL}/{_ID.format(3)}", json={field: value}, reads=[[task]])
+    assert res.status_code == 200, res.text
+    assert task.autopilot_state is None  # back in _candidates on the next tick
+
+
+def test_update_keeps_the_skip_when_the_inputs_are_sent_unchanged(pushes):
+    task = _task(3, autopilot_state="skipped")
+    task.description = "vague"
+    res, _ = _call(
+        "PATCH",
+        f"{URL}/{_ID.format(3)}",
+        json={"description": "vague", "status": "in_progress"},  # the drawer re-sends it all
+        reads=[[task]],
+    )
+    assert res.status_code == 200, res.text
+    # The status move is not a triage input, and the same text is not a change.
+    assert (task.autopilot_state, task.status) == ("skipped", "in_progress")
+
+
+@pytest.mark.parametrize("state", ["suggested", "dispatched", None])
+def test_update_never_touches_the_other_autopilot_states(pushes, state):
+    task = _task(3, autopilot_state=state)
+    res, _ = _call(
+        "PATCH", f"{URL}/{_ID.format(3)}", json={"description": "Clear now"}, reads=[[task]]
+    )
+    assert res.status_code == 200, res.text
+    assert task.autopilot_state == state  # a proposal or a run owns those
+
+
 # ---- DELETE /tasks/{id} ----------------------------------------------------------
 
 

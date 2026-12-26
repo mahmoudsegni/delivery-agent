@@ -218,6 +218,29 @@ async def test_update_moves_only_changed_fields_and_logs_the_sync_event(monkeypa
     assert session.flushes == 1
 
 
+@pytest.mark.parametrize(
+    "field, value, rearmed",
+    [
+        ("description", "Clear now", True),
+        ("title", "Renamed", True),
+        ("story_points", 5, True),
+        ("priority", "high", False),
+        ("status", "in_progress", False),
+    ],
+    ids=["description", "title", "story_points", "priority", "status"],
+)
+async def test_sync_rearms_a_skipped_item_only_when_a_triage_input_moves(
+    monkeypatch, field, value, rearmed
+):
+    row = _task(_ext(1), autopilot_state="skipped")
+    provider = _Provider([_ext(1, **{field: value})])
+    session = _rig(monkeypatch, [[row], []])
+    result = await TaskService(session).import_from_provider(provider)
+
+    assert result["updated"] == [row]
+    assert row.autopilot_state == (None if rearmed else "skipped")
+
+
 async def test_unchanged_rows_touch_nothing(monkeypatch):
     provider = _Provider([_ext(1)])
     session = _rig(monkeypatch, [[_task(_ext(1))], []])

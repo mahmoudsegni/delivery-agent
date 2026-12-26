@@ -1,6 +1,7 @@
 """Task management service layer."""
 
 import logging
+from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -19,6 +20,22 @@ from app.models.team import TeamMember
 from app.schemas.task import TaskCreate, TaskUpdate
 
 logger = logging.getLogger(__name__)
+
+# What the autopilot's triage prompt reads (autopilot_service._triage_prompt).
+TRIAGE_FIELDS = frozenset({"title", "description", "technology", "story_points"})
+
+
+def rearm_autopilot(task: Task, changed: Collection[str]) -> None:
+    """Put a task the autopilot skipped back in its queue once a triage input is edited.
+
+    ``_candidates`` lists ``autopilot_state IS NULL`` only, so a skip was permanent: the
+    item stayed unattended after someone rewrote the vague description the triage
+    refused. Only ``skipped`` re-arms: ``suggested`` / ``dispatched`` belong to a
+    proposal or a run. Every writer of those fields calls this (the Board's PATCH, the
+    tracker sync, the backlog-drafts executor).
+    """
+    if task.autopilot_state == "skipped" and TRIAGE_FIELDS & set(changed):
+        task.autopilot_state = None
 
 
 class TaskService:
@@ -168,9 +185,11 @@ class TaskService:
         # Capture the old status BEFORE the setattr loop overwrites it.
         previous_status = task.status
 
-        # Apply only provided fields
+        # Apply only provided fields; what actually changed may re-arm the autopilot.
+        edited = {f for f, v in update_data.items() if getattr(task, f) != v}
         for field, value in update_data.items():
             setattr(task, field, value)
+        rearm_autopilot(task, edited)
 
         if task.status != previous_status:
             self.record_status_change(task, previous_status, task.status, source="api")
@@ -343,6 +362,7 @@ class TaskService:
 
             # Update only changed mutable fields to avoid churn.
             changed = False
+            edited: set[str] = set()
             previous_status = existing.status
             for field, value in (
                 ("title", ext.title),
@@ -364,6 +384,7 @@ class TaskService:
                 if getattr(existing, field) != value:
                     setattr(existing, field, value)
                     changed = True
+                    edited.add(field)
             if assignee_id and existing.assignee_id != assignee_id:
                 existing.assignee_id = assignee_id
                 changed = True
@@ -374,6 +395,7 @@ class TaskService:
                 changed = True
 
             if changed:
+                rearm_autopilot(existing, edited)
                 if existing.status != previous_status:
                     self.record_status_change(
                         existing, previous_status, existing.status, source="sync"

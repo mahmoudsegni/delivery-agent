@@ -58,6 +58,7 @@ from app.models.sprint import Sprint
 from app.models.task import Task
 from app.models.team import TeamMember
 from app.services.standup_service import StandupService
+from app.services.task_service import rearm_autopilot
 from app.tasks.brief_tasks import push_text
 
 logger = logging.getLogger(__name__)
@@ -341,6 +342,7 @@ async def _write_acceptance_drafts(
             continue
         t.description = d["description"]
         t.acceptance_criteria = "\n".join(f"- {c}" for c in d.get("acceptance_criteria") or []) or None
+        rearm_autopilot(t, ("description",))
         result["written"].append(d["item"])
         if provider is None or not t.external_id:
             continue

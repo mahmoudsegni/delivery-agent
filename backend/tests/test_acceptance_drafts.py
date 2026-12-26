@@ -225,6 +225,17 @@ async def test_approval_writes_the_drafts_and_pushes_tracker_items(github):
     assert github.calls == [("42", ExternalTaskUpdate(description="D", acceptance_criteria="- a\n- b"))]
 
 
+async def test_written_drafts_rearm_a_skipped_item(monkeypatch):
+    monkeypatch.setattr(settings, "push_enabled", False)
+    rows = tasks()
+    for t in rows:
+        t.autopilot_state = "skipped"  # the autopilot refused each while it was undescribed
+    await proposal_executor.execute(drafts_proposal(), "mahmoud", session(rows))
+    t42, t8d, t43 = rows
+    assert (t42.autopilot_state, t8d.autopilot_state) == (None, None)
+    assert t43.autopilot_state == "skipped"  # not written: described since the draft
+
+
 async def test_push_off_writes_locally_with_an_honest_note(monkeypatch, github):
     monkeypatch.setattr(settings, "push_enabled", False)
     p = drafts_proposal()
