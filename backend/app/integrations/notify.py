@@ -6,6 +6,7 @@ email — whichever transport the deployment actually runs.
 
 import logging
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,9 +24,9 @@ async def notify_members(session: AsyncSession, text: str) -> dict:
 
     One message per person — Telegram wins when a member has both.
     Returns {"sent": n, "skipped": [reason, ...]}, one reason per member not
-    reached: "no_channel" (nothing configured for them), "not_on_webex" or
-    "not_on_slack" (the transport refused the address — permanent, so skipped
-    rather than retried).
+    reached: "no_channel" (nothing configured for them), "not_on_webex",
+    "not_on_slack" or "not_on_telegram" (the transport refused the address —
+    permanent, so skipped rather than retried).
     """
     members = (await session.execute(select(TeamMember))).scalars()
     telegram = TelegramClient(settings.telegram_bot_token) if settings.telegram_bot_token else None
@@ -38,7 +39,16 @@ async def notify_members(session: AsyncSession, text: str) -> dict:
     sent, skipped = 0, []
     for member in members:
         if telegram and member.telegram_chat_id:
-            await telegram.send_message(member.telegram_chat_id, text)
+            # A refusal is this member's, not the fan-out's: the watchdogs write
+            # their "already alerted" marker only after this returns, so raising
+            # would re-DM everyone before them on every beat run. Telegram
+            # unreachable still raises — the callers' "next beat run retries".
+            try:
+                await telegram.send_message(member.telegram_chat_id, text)
+            except httpx.HTTPStatusError as exc:
+                logger.warning("DM skipped for %s: %s", member.email, exc)
+                skipped.append("not_on_telegram")
+                continue
         elif webex and can_deliver(member.email):
             try:
                 await webex.send_to_email(member.email, text)

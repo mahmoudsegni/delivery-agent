@@ -4,6 +4,11 @@ No network, no DB: the session returns canned members, the three chat clients
 are recorded fakes, and settings are pinned through monkeypatch (auto-restored).
 """
 
+import logging
+
+import httpx
+import pytest
+
 from app.config import settings
 from app.integrations import notify
 from app.integrations.slack_client import SlackRecipientError
@@ -32,7 +37,8 @@ def _member(chat_id, email="sarah@northwind.dev"):
 
 
 async def _run(monkeypatch, members, *, telegram_token="t", webex_token="", live=False,
-               webex_fails_first=False, slack_token="", slack_fails_first=False):
+               webex_fails_first=False, slack_token="", slack_fails_first=False,
+               telegram_fails=(), telegram_down=False):
     sent = []
 
     class FakeTelegram:
@@ -40,6 +46,12 @@ async def _run(monkeypatch, members, *, telegram_token="t", webex_token="", live
             pass
 
         async def send_message(self, chat_id, text):
+            if telegram_down:
+                raise httpx.ConnectError("telegram is down")
+            if chat_id in telegram_fails:
+                # The real client's raise on Telegram's 400 / 403 answer.
+                request = httpx.Request("POST", "https://api.telegram.org/botT/sendMessage")
+                httpx.Response(400, request=request).raise_for_status()
             sent.append(("telegram", chat_id))
 
     class FakeWebex:
@@ -78,6 +90,36 @@ async def test_member_with_both_channels_gets_one_telegram_dm_only(monkeypatch):
     result, sent = await _run(monkeypatch, [_member("42")], webex_token="x", live=True)
     assert result == {"sent": 1, "skipped": []}
     assert sent == [("telegram", "42")]
+
+
+async def test_telegram_refusal_skips_that_member_and_keeps_going(monkeypatch, caplog):
+    # Three linked chats; Telegram refuses the second (blocked the bot), first and third go out.
+    members = [
+        _member("5", "tom@northwind.dev"),
+        _member("7", "bob@northwind.dev"),
+        _member("42", "sarah@northwind.dev"),
+    ]
+    with caplog.at_level(logging.WARNING, logger="app.integrations.notify"):
+        result, sent = await _run(monkeypatch, members, telegram_fails=("7",))
+    assert result == {"sent": 2, "skipped": ["not_on_telegram"]}
+    assert sent == [("telegram", "5"), ("telegram", "42")]
+    (record,) = caplog.records  # exactly one warning
+    assert (record.name, record.levelname) == ("app.integrations.notify", "WARNING")
+    assert "bob@northwind.dev" in record.getMessage() and "400" in record.getMessage()
+
+
+async def test_a_refused_telegram_chat_does_not_fall_back_to_webex(monkeypatch):
+    # Telegram wins when linked, so a refusal is final: no Webex try, no DM.
+    bob = _member("7")
+    result, sent = await _run(monkeypatch, [bob], webex_token="x", live=True, telegram_fails=("7",))
+    assert result == {"sent": 0, "skipped": ["not_on_telegram"]} and sent == []
+
+
+async def test_telegram_unreachable_still_raises_for_the_watchdogs_next_run(monkeypatch):
+    # Telegram down is not this member's fault: raise, so no caller writes its "already
+    # alerted" marker and the next beat run retries everyone. Green on master by design.
+    with pytest.raises(httpx.ConnectError):
+        await _run(monkeypatch, [_member("42")], telegram_down=True)
 
 
 async def test_email_only_member_gets_one_webex_dm(monkeypatch):
