@@ -363,6 +363,35 @@ def test_an_approved_proposal_for_a_missing_task_fails_without_dispatching(monke
     assert r.session.log == [] and r.session.commits == 0
 
 
+@pytest.mark.parametrize("status", ["done", "in_progress", "review"])
+def test_an_approved_proposal_for_a_task_that_moved_on_is_retired_not_run(monkeypatch, status):
+    """Approved days ago; a human finished, started or sent the item to review
+    meanwhile — the candidate set the proposal was born from no longer holds it."""
+    task = _task(status=status)
+    proposal = _approved()
+    r = _rig(monkeypatch, docs={"t1": task}, reads=[[], [proposal], []])
+    out = asyncio.run(r.svc.tick())
+    assert (proposal.state, proposal.execution_result) == (
+        "failed",
+        {"error": f"Task is {status} — not dispatched"},
+    )
+    assert (_runs(r), r.session.log, out["dispatched"]) == ([], [], 0)
+    assert task.autopilot_state is None  # never "dispatched"
+    assert len(r.session.stmts) == 3  # candidates, approved, the blocker sweep: no run lookup
+
+
+@pytest.mark.parametrize("status", ["backlog", "todo"])
+def test_an_approved_proposal_still_dispatches_a_task_in_the_candidates_set(monkeypatch, status):
+    task = _task(status=status)
+    proposal = _approved()
+    r = _rig(monkeypatch, docs={"t1": task}, reads=[[], [proposal], [], []])
+    out = asyncio.run(r.svc.tick())
+    [run] = _runs(r)
+    assert (proposal.state, proposal.execution_result) == ("executed", {"run_id": run.id})
+    assert task.autopilot_state == "dispatched" and r.session.log == ["commit", f"delay:{run.id}"]
+    assert out["dispatched"] == 1
+
+
 # ---- tick (5): stale-task nudges -------------------------------------------
 
 

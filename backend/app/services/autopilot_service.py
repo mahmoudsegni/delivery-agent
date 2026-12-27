@@ -39,6 +39,9 @@ STATE_KEY = "autopilot"
 # Keep the skip audit bounded — it's a "why was this skipped" surface, not a log.
 _MAX_SKIPS = 20
 
+# What `_candidates` lists — and what an approved dispatch may still run on.
+_CANDIDATE_STATUSES = ("backlog", "todo")
+
 _EMPTY_COUNTERS: dict[str, Any] = {
     "triaged": 0,
     "dispatched": 0,
@@ -132,7 +135,7 @@ class AutopilotService:
             select(Task)
             .outerjoin(AgentRun, AgentRun.task_id == Task.id)
             .where(
-                Task.status.in_(("backlog", "todo")),
+                Task.status.in_(_CANDIDATE_STATUSES),
                 Task.autopilot_state.is_(None),
                 AgentRun.id.is_(None),
             )
@@ -225,7 +228,9 @@ class AutopilotService:
     async def _execute_approved(self, counters: dict[str, Any]) -> int:
         """Dispatch every approved autopilot_dispatch proposal (approved →
         executed, per the documented state machine). A human already said yes,
-        so these bypass the daily auto-dispatch budget."""
+        so these bypass the daily auto-dispatch budget. A task that left the
+        candidates' set meanwhile (done, in progress, in review) is retired —
+        ``failed``, the error names the status — never run: a human took it."""
         result = await self.db.execute(
             select(Proposal).where(
                 Proposal.type == "autopilot_dispatch",
@@ -240,6 +245,12 @@ class AutopilotService:
             if task is None:
                 proposal.state = "failed"
                 proposal.execution_result = {"error": f"Task not found: {task_id}"}
+                await self.db.flush()
+                continue
+            if task.status not in _CANDIDATE_STATUSES:
+                # Left the candidates' set while the proposal waited — a human took it.
+                proposal.state = "failed"
+                proposal.execution_result = {"error": f"Task is {task.status} — not dispatched"}
                 await self.db.flush()
                 continue
             if await self._dispatch(task, content.get("repository"), proposal=proposal) is None:
