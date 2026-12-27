@@ -36,6 +36,9 @@ function HygieneChips({ onOpenProposals }: { onOpenProposals: () => void }) {
     ['unassigned', '👤', s.unassigned],
     ['duplicate', '🔁', s.duplicates],
     ['unrefined', '📝', s.unrefined],
+    // What the autopilot's triage passed on: unattended until a triage field
+    // (title / description / technology / story points) is edited.
+    ['autopilot_skipped', '🤖', s.autopilot_skipped],
   ] as const;
   if (entries.every(([, , n]) => n === 0)) {
     return <span className="filter-chip hygiene-chip">Backlog is clean ✨</span>;
@@ -51,7 +54,7 @@ function HygieneChips({ onOpenProposals }: { onOpenProposals: () => void }) {
           aria-pressed={open === key}
           onClick={() => setOpen(open === key ? null : key)}
         >
-          {icon} {n} {key}
+          {icon} {n} {key.replace('_', '-')}
         </button>
       ))}
       {open && (
@@ -88,6 +91,11 @@ function HygieneChips({ onOpenProposals }: { onOpenProposals: () => void }) {
                 </button>
               )}
               {draft.error && <span style={{ color: 'var(--danger)' }}>{errMsg(draft.error, 'Drafting failed')}</span>}
+            </div>
+          )}
+          {open === 'autopilot_skipped' && items.length > 0 && (
+            <div className="hygiene-item" style={{ color: 'var(--ink-mute)' }}>
+              The autopilot's triage passed on these — edit a title, description, technology or story points and it looks again
             </div>
           )}
         </div>

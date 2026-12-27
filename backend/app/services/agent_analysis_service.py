@@ -378,7 +378,7 @@ class AgentAnalysisService:
     # Backlog grooming (no LLM)
     # ------------------------------------------------------------------
     async def grooming_data(self) -> dict[str, Any]:
-        """Pure backlog-hygiene facts: stale / unestimated / unassigned / duplicates / unrefined. No LLM."""
+        """Pure backlog-hygiene facts: stale / unestimated / unassigned / duplicates / unrefined / autopilot-skipped. No LLM."""
         as_of = await self._data_as_of()
         cutoff = as_of - timedelta(days=max(1, int(settings.groom_stale_days)))
         non_done = Task.status != "done"
@@ -401,6 +401,10 @@ class AgentAnalysisService:
         # body, Jira / Linear description, TFS, the seed); acceptance_criteria is TFS-only,
         # so it is not read here.
         unrefined = [t for t in all_open if not (t.description or "").strip()]
+        # What the autopilot's triage refused (autopilot_state == "skipped", #185); it re-arms
+        # on a triage-field edit (task_service.rearm_autopilot). The Command Center's counters
+        # reset daily, so the next day this list is the only place the pass is still visible.
+        skipped = [t for t in all_open if t.autopilot_state == "skipped"]
 
         def _item(category: str, t: Task) -> dict[str, Any]:
             since = _aware(t.state_changed_at or t.updated_at or t.created_at)
@@ -418,6 +422,7 @@ class AgentAnalysisService:
                 "unassigned": len(unassigned),
                 "duplicates": len(duplicates),
                 "unrefined": len(unrefined),
+                "autopilot_skipped": len(skipped),
             },
             "items": (
                 [_item("stale", t) for t in stale[:10]]
@@ -425,6 +430,7 @@ class AgentAnalysisService:
                 # on a real backlog the unestimated/unassigned lists run long.
                 + [{**_item("duplicate", t), "of": item_ref(o)} for t, o in duplicates[:20]]
                 + [_item("unrefined", t) for t in unrefined]
+                + [_item("autopilot_skipped", t) for t in skipped]
                 + [_item("unestimated", t) for t in unestimated]
                 + [_item("unassigned", t) for t in unassigned]
             ),

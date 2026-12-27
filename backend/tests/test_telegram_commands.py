@@ -824,7 +824,7 @@ async def test_plain_text_still_records_answer(monkeypatch):
 
 def _groom_data(**over):
     base = {
-        "summary": {"stale": 2, "unestimated": 1, "unassigned": 3, "duplicates": 0, "unrefined": 0},
+        "summary": {"stale": 2, "unestimated": 1, "unassigned": 3, "duplicates": 0, "unrefined": 0, "autopilot_skipped": 0},
         "items": [
             {"category": "stale", "ref": "DEV-201", "title": "Fix search ranking", "days": 21},
             {"category": "stale", "ref": "DEV-202", "title": "Migrate icons", "days": 18},
@@ -859,18 +859,19 @@ async def test_groom_renders_counts_and_items(monkeypatch):
     assert "2 stale" in reply and "1 unestimated" in reply and "3 unassigned" in reply
     assert "DEV-201 Fix search ranking" in reply and "21d" in reply
     assert "[unassigned] DEV-204" in reply
+    assert "autopilot-skipped" not in reply  # a zero count stays off the header
     assert len(reply) < 4096
 
 
 async def test_groom_clean_backlog(monkeypatch):
-    data = _groom_data(summary={"stale": 0, "unestimated": 0, "unassigned": 0, "duplicates": 0, "unrefined": 0}, items=[])
+    data = _groom_data(summary={"stale": 0, "unestimated": 0, "unassigned": 0, "duplicates": 0, "unrefined": 0, "autopilot_skipped": 0}, items=[])
     client, _ = await _run_groom(monkeypatch, data=data)
     assert "clean" in client.sent[0][1]
 
 
 async def test_groom_names_each_duplicate_and_what_it_copies(monkeypatch):
     data = _groom_data(
-        summary={"stale": 0, "unestimated": 0, "unassigned": 0, "duplicates": 1, "unrefined": 0},
+        summary={"stale": 0, "unestimated": 0, "unassigned": 0, "duplicates": 1, "unrefined": 0, "autopilot_skipped": 0},
         items=[{"category": "duplicate", "ref": "DEV-207", "title": "Purge old exports", "days": 3,
                 "of": "DEV-205"}],
     )
@@ -883,7 +884,14 @@ async def test_groom_names_each_duplicate_and_what_it_copies(monkeypatch):
 
 async def test_groom_counts_unrefined_items(monkeypatch):
     data = _groom_data(
-        summary={"stale": 0, "unestimated": 0, "unassigned": 0, "duplicates": 0, "unrefined": 2},
+        summary={
+            "stale": 0,
+            "unestimated": 0,
+            "unassigned": 0,
+            "duplicates": 0,
+            "unrefined": 2,
+            "autopilot_skipped": 0,
+        },
         items=[
             {"category": "unrefined", "ref": "DEV-209", "title": "Rate-limit webhook", "days": 3},
             {"category": "unrefined", "ref": "DEV-210", "title": "Export billing CSV", "days": 1},
@@ -893,6 +901,26 @@ async def test_groom_counts_unrefined_items(monkeypatch):
     reply = client.sent[0][1]
     assert "2 unrefined" in reply
     assert "[unrefined] DEV-209 Rate-limit webhook · 3d" in reply
+
+
+async def test_groom_counts_autopilot_passes(monkeypatch):
+    data = _groom_data(
+        summary={
+            "stale": 0,
+            "unestimated": 0,
+            "unassigned": 0,
+            "duplicates": 0,
+            "unrefined": 0,
+            "autopilot_skipped": 1,
+        },
+        items=[
+            {"category": "autopilot_skipped", "ref": "DEV-211", "title": "Vectors", "days": 2},
+        ],
+    )
+    client, _ = await _run_groom(monkeypatch, data=data)
+    reply = client.sent[0][1]
+    assert "1 autopilot-skipped" in reply
+    assert "[autopilot_skipped] DEV-211 Vectors · 2d" in reply
 
 
 async def test_groom_unlinked_chat(monkeypatch):
@@ -951,7 +979,7 @@ async def test_grooming_data_is_backlog_wide_without_active_sprint():
         [FakeResult(scalar=None), FakeResult(), FakeResult(rows=rows)]
     )
     data = await AgentAnalysisService(session).grooming_data()
-    assert data["summary"] == {"stale": 0, "unestimated": 1, "unassigned": 1, "duplicates": 0, "unrefined": 3}
+    assert data["summary"] == {"stale": 0, "unestimated": 1, "unassigned": 1, "duplicates": 0, "unrefined": 3, "autopilot_skipped": 0}
     assert any(
         i["category"] == "unestimated" and i["ref"] == "#4131" for i in data["items"]
     )
