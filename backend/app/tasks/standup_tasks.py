@@ -8,6 +8,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 
+import httpx
 from celery import Task
 from sqlalchemy import select
 
@@ -83,9 +84,15 @@ async def _deliver_to_member(member: TeamMember, text: str) -> dict:
         # ponytail: regex over two static strings — lift into a shared
         # notify.to_telegram_plain(text) if a third site appears (#107).
         text = re.sub(r"\[([^\]]+)\]\((\S+)\)", r"\1: \2", text)
-        await TelegramClient(settings.telegram_bot_token).send_message(
-            member.telegram_chat_id, text
-        )
+        try:
+            await TelegramClient(settings.telegram_bot_token).send_message(
+                member.telegram_chat_id, text
+            )
+        except httpx.HTTPStatusError as exc:
+            # Permanent for this member (blocked the bot, stale chat id) — don't
+            # burn the retries. Telegram unreachable still raises (#187's rule).
+            logger.warning("Standup DM skipped for %s: %s", member.email, exc)
+            return {"skipped": "not_on_telegram"}
         return {"sent": True}
     outcome = await _deliver_to_member_webex(member, text)
     if outcome.get("sent") or not settings.slack_bot_token:

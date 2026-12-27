@@ -5,6 +5,11 @@ Telegram / Slack clients by one recorder; settings are pinned through
 monkeypatch. ``_deliver_to_member`` is called directly.
 """
 
+import logging
+
+import httpx
+import pytest
+
 from app.config import settings
 from app.integrations.slack_client import SlackRecipientError
 from app.models.team import TeamMember
@@ -77,6 +82,44 @@ async def test_a_slack_refusal_is_skipped_not_retried(monkeypatch):
     monkeypatch.setattr(standup_tasks, "SlackClient", Refusing)
     assert await standup_tasks._deliver_to_member(SARAH, "Hello") == {"skipped": "not_on_slack"}
     assert sent == []
+
+
+async def test_a_telegram_refusal_is_skipped_not_retried(monkeypatch, caplog):
+    _wire(monkeypatch, webex={"skipped": "webex_not_configured"}, telegram="t")
+
+    class Refusing:
+        def __init__(self, token):
+            pass
+
+        async def send_message(self, chat_id, text):
+            # The real client's raise on Telegram's 400 / 403 answer.
+            request = httpx.Request("POST", "https://api.telegram.org/botT/sendMessage")
+            httpx.Response(400, request=request).raise_for_status()
+
+    monkeypatch.setattr(standup_tasks, "TelegramClient", Refusing)
+    with caplog.at_level(logging.WARNING, logger="app.tasks.standup_tasks"):
+        outcome = await standup_tasks._deliver_to_member(LINKED, "Hello")
+    assert outcome == {"skipped": "not_on_telegram"}
+    (record,) = caplog.records  # exactly one warning
+    message = record.getMessage()
+    assert message.startswith("Standup DM skipped for sarah@northwind.dev") and "400" in message
+
+
+async def test_telegram_unreachable_still_raises_so_the_task_retries(monkeypatch):
+    _wire(monkeypatch, webex={"skipped": "webex_not_configured"}, telegram="t")
+
+    class Down:
+        def __init__(self, token):
+            pass
+
+        async def send_message(self, chat_id, text):
+            raise httpx.ConnectError("telegram is down")
+
+    monkeypatch.setattr(standup_tasks, "TelegramClient", Down)
+    # Telegram down is not this member's fault: raise, so send_standup_question's
+    # autoretry gets its three tries. Green on master by design.
+    with pytest.raises(httpx.ConnectError):
+        await standup_tasks._deliver_to_member(LINKED, "Hello")
 
 
 async def test_a_synthesized_email_is_not_dmed(monkeypatch):
