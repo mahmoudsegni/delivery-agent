@@ -25,17 +25,27 @@ API_VERSION = "7.1"
 
 
 class AdoGitClient:
-    def __init__(self, org_url: str, project: str, pat: str, timeout: float = 60.0) -> None:
+    def __init__(
+        self,
+        org_url: str,
+        project: str,
+        pat: str,
+        timeout: float = 60.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
         self.org_url = org_url.rstrip("/")
         self.project = project
         self.timeout = timeout
         token = base64.b64encode(f":{pat}".encode()).decode()
         self._auth_header = f"Basic {token}"
+        self._transport = transport  # tests inject httpx.MockTransport
 
     # ---- HTTP plumbing (mirrors AzureDevOpsCodingAgent) ----
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
-            timeout=self.timeout, headers={"Authorization": self._auth_header}
+            timeout=self.timeout,
+            headers={"Authorization": self._auth_header},
+            transport=self._transport,
         )
 
     @staticmethod
@@ -178,7 +188,7 @@ class AdoGitClient:
             self._raise_for_status(resp)
         pr = resp.json()
         pr_id = str(pr["pullRequestId"])
-        pr_url = f"{self.org_url}/{self.project}/_git/{repo}/pullrequest/{pr_id}"
+        pr_url = f"{self.clone_url(repo)}/pullrequest/{pr_id}"
         return pr_id, pr_url
 
     async def find_active_pr(self, repo: str, source_branch: str) -> tuple[str, str] | None:
@@ -195,7 +205,7 @@ class AdoGitClient:
         if not prs:
             return None
         pr_id = str(prs[0]["pullRequestId"])
-        pr_url = f"{self.org_url}/{self.project}/_git/{repo}/pullrequest/{pr_id}"
+        pr_url = f"{self.clone_url(repo)}/pullrequest/{pr_id}"
         return pr_id, pr_url
 
     async def complete_pr(self, repo: str, pr_id: str) -> dict:
