@@ -11,6 +11,7 @@ approved digest through it too.
 
 import asyncio
 import logging
+from typing import Any
 
 from celery import Task
 
@@ -20,6 +21,7 @@ from app.integrations.telegram_client import TelegramClient
 from app.integrations.webex_client import WebexClient
 from app.models.brief import Brief
 from app.services.brief_service import BriefService
+from app.services.sprint_report_service import render_sprint_report, sprint_report_rows
 from app.tasks.celery_app import celery_app
 from app.tasks.db import create_task_session
 
@@ -105,6 +107,20 @@ def generate_morning_brief(self: Task) -> dict:
     """Beat-triggered: generate today's brief and push it to Webex/Telegram/Slack inline."""
     logger.info("Generating morning brief")
     return asyncio.run(_generate_and_push())
+
+
+async def _sprint_report() -> dict[str, Any]:
+    async with create_task_session() as session:
+        text = render_sprint_report(await sprint_report_rows(session))
+    push = await push_text(text, text)  # plain text reads the same on every transport
+    return {"report": text, **push}
+
+
+@celery_app.task(bind=True, max_retries=2, autoretry_for=(Exception,), retry_backoff=True)
+def generate_sprint_report(self: Task) -> dict[str, Any]:
+    """Beat-triggered (``SPRINT_REPORT_CRON``): the week's numbers, pushed like the brief."""
+    logger.info("Generating weekly sprint report")
+    return asyncio.run(_sprint_report())
 
 
 @celery_app.task(

@@ -60,6 +60,12 @@ if settings.morning_brief_enabled:
         "task": "app.tasks.brief_tasks.generate_morning_brief",
         "schedule": _crontab_from_str(settings.morning_brief_cron),
     }
+# Weekly sprint report — only when a crontab is set (empty = off, issue #164).
+if settings.sprint_report_cron:
+    _beat_schedule["sprint-report"] = {
+        "task": "app.tasks.brief_tasks.generate_sprint_report",
+        "schedule": _crontab_from_str(settings.sprint_report_cron),
+    }
 # LLM budget watchdog: DM when today's tokens cross the daily cap (issue #62).
 if settings.llm_daily_token_budget > 0:
     _beat_schedule["llm-budget-check"] = {

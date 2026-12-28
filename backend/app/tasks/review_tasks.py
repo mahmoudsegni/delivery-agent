@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.integrations.notify import notify_members
@@ -21,35 +22,41 @@ _ALERT_KEY = "review_aging_alert"
 _ROW_CAP = 5
 
 
-async def check_review_aging() -> dict[str, Any]:
-    """DM the team once a day while items wait in review past the threshold.
+async def aged_reviews(db: AsyncSession, now: datetime) -> list[tuple[str, str, float]]:
+    """Items still in review past REVIEW_AGING_DAYS — ``(ref, title, days)``, oldest first.
 
-    ``entered`` is the latest move INTO review per item still there — one
-    grouped query, no window: an item that has waited 100 days is the one the
-    Flow page's 90-day window would drop, and it is the one to name.
+    The watchdog's list and the weekly report's count (issue #164) share the
+    rule. ``entered`` is the latest move INTO review per item still there —
+    one grouped query, no window: an item that has waited 100 days is the one
+    the Flow page's 90-day window would drop, and it is the one to name.
     """
+    rows = (
+        await db.execute(
+            select(Task, func.max(TaskStatusEvent.changed_at).label("entered"))
+            .join(TaskStatusEvent, TaskStatusEvent.task_id == Task.id)
+            .where(Task.status == "review", TaskStatusEvent.to_status == "review")
+            .group_by(Task.id)
+        )
+    ).all()
+    return sorted(
+        (
+            (item_ref(task), task.title, (now - entered).total_seconds() / 86400)
+            for task, entered in rows
+            if (now - entered).days >= settings.review_aging_days
+        ),
+        key=lambda row: row[2],
+        reverse=True,
+    )
+
+
+async def check_review_aging() -> dict[str, Any]:
+    """DM the team once a day while items wait in review past the threshold."""
     if settings.review_aging_days <= 0:
         return {"skipped": "disabled"}
 
     now = datetime.now(timezone.utc)
     async with create_task_session() as session:
-        rows = (
-            await session.execute(
-                select(Task, func.max(TaskStatusEvent.changed_at).label("entered"))
-                .join(TaskStatusEvent, TaskStatusEvent.task_id == Task.id)
-                .where(Task.status == "review", TaskStatusEvent.to_status == "review")
-                .group_by(Task.id)
-            )
-        ).all()
-        stuck = sorted(
-            (
-                (item_ref(task), task.title, (now - entered).total_seconds() / 86400)
-                for task, entered in rows
-                if (now - entered).days >= settings.review_aging_days
-            ),
-            key=lambda row: row[2],
-            reverse=True,
-        )
+        stuck = await aged_reviews(session, now)
         if not stuck:
             return {"status": "ok", "stuck": 0}
 

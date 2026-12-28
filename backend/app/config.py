@@ -286,6 +286,9 @@ class Settings(BaseSettings):
     # Daily morning brief (celery-beat crontab, evaluated in BEAT_TIMEZONE).
     morning_brief_enabled: bool = True
     morning_brief_cron: str = "0 8 * * *"
+    # Weekly sprint report (issue #164): a 5-field crontab in BEAT_TIMEZONE
+    # ("0 9 * * 5" = Fridays 09:00) pushed to the brief's targets; empty = off.
+    sprint_report_cron: str = ""
     # Comma-separated Telegram chat ids that receive the brief ("" = no push).
     telegram_brief_chat_id: str = ""
     # Delivery autopilot. The beat tick is ALWAYS scheduled; the runtime mode

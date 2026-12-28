@@ -210,6 +210,10 @@ switches the route to the Standard-Webhooks `webhook-signature` HMAC over
 `webhook-id`, `webhook-timestamp` and the body. A label or milestone change is
 an issue edit and fires one event per issue; each schedules a sync.
 
+Weekly sprint report (`SPRINT_REPORT_CRON`, off until set): the week's numbers — done this
+week vs last, agent-merged share, review aging, blockers, waiting-on-you — pushed to the
+brief's targets on the last working day, deterministic (no LLM).
+
 Chat transports: Telegram = standups + commands; Slack = morning brief + approved
 standup digest + watchdog DMs + standup questions answered right in the DM + inbound
 read commands (`/help … /usage`, `/status … /decisions`: one slash command per read,
