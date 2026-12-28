@@ -440,12 +440,14 @@ class AgentAnalysisService:
     # ------------------------------------------------------------------
     # Backlog drafts (LLM over the unrefined items)
     # ------------------------------------------------------------------
-    async def draft_acceptance_criteria(self) -> dict[str, Any]:
+    async def draft_acceptance_criteria(self, task_id: str | None = None) -> dict[str, Any]:
         """LLM drafts a description + acceptance criteria for the unrefined items.
 
         ``grooming_data``'s unrefined set (open, no description), the top
-        ``_DRAFT_CAP`` by priority. The model sees title / type / area / points
-        only and every id it returns is checked against the candidates, as in
+        ``_DRAFT_CAP`` by priority — or, with ``task_id`` (the task drawer's
+        button), that one item, which must be in the set. The model sees
+        title / type / area / points only and every id it returns is checked
+        against the candidates, as in
         ``plan_sprint``. Saved as an ``acceptance_drafts`` proposal whose
         ``content`` is the draft itself and whose ``reasoning`` is the one-line
         summary the queues show; approving it writes the text
@@ -460,7 +462,15 @@ class AgentAnalysisService:
         if not blank:
             raise ValueError("No unrefined backlog items — every open item already has a description.")
         blank.sort(key=lambda t: (PRIORITY_RANK.get(t.priority, 2), t.priority_order))
-        candidates = blank[:_DRAFT_CAP]
+        if task_id is None:
+            candidates = blank[:_DRAFT_CAP]
+        else:
+            candidates = [t for t in blank if t.id == task_id]
+            if not candidates:
+                raise ValueError(
+                    f"Task {task_id} is not an unrefined item — "
+                    "it already has a description or is done."
+                )
         by_ref = {item_ref(t): t for t in candidates}
         facts = [
             {"item": item_ref(t), "title": t.title, "type": t.work_item_type, "priority": t.priority,

@@ -128,6 +128,41 @@ async def test_nothing_unrefined_raises_before_anything_is_saved(saved):
     assert saved["ai"] == [] and saved["save"] == []
 
 
+async def test_a_task_id_drafts_that_one_item_and_nothing_else(saved):
+    target = row("4131", "Storefront badges", "low", 1)
+    target.id = "t-4131"
+    s = service(
+        [
+            row("4130", "Fix loyalty rounding", "high", 1),
+            target,
+            row("4132", "Rate-limit webhook", "critical", 1, description="typed"),
+        ]
+    )
+    saved["answers"] = {
+        "items": [
+            {"item": "#4131", "description": "D1", "acceptance_criteria": ["a"]},
+            {"item": "#4130", "description": "D0", "acceptance_criteria": []},
+        ]
+    }
+    report = (await s.draft_acceptance_criteria("t-4131"))["report"]
+    # the model's #4130 draft is dropped: the high-priority item was not a candidate
+    assert [(i["item"], i["task_id"]) for i in report["items"]] == [("#4131", "t-4131")]
+    assert report["unrefined"] == 2  # the chip's number, not the draft's
+    prompt = saved["ai"][0]
+    assert "Storefront badges" in prompt and "Fix loyalty rounding" not in prompt
+    assert saved["save"][0][4].startswith("1 of 2 unrefined item(s) drafted")
+
+
+async def test_a_task_id_outside_the_unrefined_set_raises_and_saves_nothing(saved):
+    described = row("4130", "Typed", description="already")
+    described.id = "t-4130"
+    rows = [described, row("4131", "Blank")]
+    for task_id in ("t-4130", "t-9999"):
+        with pytest.raises(ValueError, match=f"Task {task_id} is not an unrefined item"):
+            await service(rows).draft_acceptance_criteria(task_id)
+    assert saved["ai"] == [] and saved["save"] == []
+
+
 async def test_an_empty_model_answer_raises_with_its_note(saved):
     saved["note"] = "AI suggestions unavailable (down). Facts below are from live data."
     with pytest.raises(ValueError, match="AI suggestions unavailable"):
@@ -321,7 +356,7 @@ def test_linear_carries_the_criteria_in_the_description():
 
 
 def test_route_saves_the_report_and_maps_nothing_to_draft_to_409(monkeypatch):
-    async def drafts(self):
+    async def drafts(self, task_id=None):
         return {"proposal_id": "p1", "report": {"id": "REFINE-20261219"}}
 
     monkeypatch.setattr(AgentAnalysisService, "draft_acceptance_criteria", drafts)
@@ -330,12 +365,37 @@ def test_route_saves_the_report_and_maps_nothing_to_draft_to_409(monkeypatch):
         r = TestClient(app).post("/api/v1/agent/analysis/acceptance_drafts")
         assert r.status_code == 200 and r.json() == {"proposal_id": "p1", "report": {"id": "REFINE-20261219"}}
 
-        async def nothing(self):
+        async def nothing(self, task_id=None):
             raise ValueError("No unrefined backlog items — every open item already has a description.")
 
         monkeypatch.setattr(AgentAnalysisService, "draft_acceptance_criteria", nothing)
         r = TestClient(app).post("/api/v1/agent/analysis/acceptance_drafts")
         assert r.status_code == 409 and r.json()["detail"].startswith("No unrefined backlog items")
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_route_hands_task_id_over_and_maps_a_described_item_to_409(monkeypatch):
+    seen = []
+
+    async def drafts(self, task_id=None):
+        seen.append(task_id)
+        if task_id == "t-4130":
+            raise ValueError("Task t-4130 is not an unrefined item — "
+                             "it already has a description or is done.")
+
+        return {"proposal_id": "p1"}
+
+    monkeypatch.setattr(AgentAnalysisService, "draft_acceptance_criteria", drafts)
+    app.dependency_overrides[get_db] = override(object())
+    try:
+        c = TestClient(app)
+        url = "/api/v1/agent/analysis/acceptance_drafts"
+        assert c.post(f"{url}?task_id=t-4131").status_code == 200
+        r = c.post(f"{url}?task_id=t-4130")
+        assert r.status_code == 409 and "not an unrefined item" in r.json()["detail"]
+        assert c.post(url).status_code == 200  # the Backlog chip's call: no param
+        assert seen == ["t-4131", "t-4130", None]
     finally:
         app.dependency_overrides.clear()
 

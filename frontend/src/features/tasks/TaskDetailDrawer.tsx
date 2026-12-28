@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import { Bot, ExternalLink, X } from 'lucide-react';
-import { useFeatures, useSprints, useTeamMembers } from '../../hooks/useApi';
+import { Bot, ExternalLink, Sparkles, X } from 'lucide-react';
+import { useDraftAcceptance, useFeatures, useSprints, useTeamMembers } from '../../hooks/useApi';
 import type { AgentRun, Task } from '../../types';
+import { errMsg } from '../../lib/helpers';
 import { AgentBadge } from '../../ui/AgentBadge';
 import { Badge, type Tone } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -31,6 +32,7 @@ export function TaskDetailDrawer({ task, run, onViewRun, onClose }: TaskDetailDr
   const { data: members = [] } = useTeamMembers();
   const { data: sprints = [] } = useSprints();
   const { data: features = [] } = useFeatures();
+  const draft = useDraftAcceptance(task.id);  // "Draft with AI" under an empty description (#196)
 
   const assignee = task.assignee_id ? members.find((m) => m.id === task.assignee_id)?.name : null;
   const sprint = task.sprint_id ? sprints.find((s) => s.id === task.sprint_id)?.name : null;
@@ -76,7 +78,26 @@ export function TaskDetailDrawer({ task, run, onViewRun, onClose }: TaskDetailDr
             {task.description?.trim() ? (
               <p className="task-desc-body">{task.description}</p>
             ) : (
-              <p className="task-desc-body muted">No description.</p>
+              <>
+                <p className="task-desc-body muted">No description.</p>
+                {task.status !== 'done' && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
+                    <Button
+                      variant="secondary"
+                      icon={<Sparkles size={13} strokeWidth={2.5} />}
+                      onClick={() => draft.mutate()}
+                      disabled={draft.isPending}
+                      style={{ fontSize: 12, padding: '3px 10px' }}
+                    >
+                      {draft.isPending ? 'Drafting…' : 'Draft with AI'}
+                    </Button>
+                    {draft.isSuccess && (
+                      <span style={{ color: 'var(--ink-mute)', fontSize: 12 }}>Draft saved — approve it on the Proposals page →</span>
+                    )}
+                    {draft.error && <span style={{ color: 'var(--danger)', fontSize: 12 }}>{errMsg(draft.error, 'Drafting failed')}</span>}
+                  </div>
+                )}
+              </>
             )}
           </div>
 

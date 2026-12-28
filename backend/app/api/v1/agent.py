@@ -157,6 +157,7 @@ ANALYSES = {"sprint_planning", "blocker_detection", "release_management", "accep
 async def run_analysis(
     kind: str,
     sprint_id: str | None = None,
+    task_id: str | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Run one agent analysis over the live (synced) delivery data.
@@ -173,7 +174,7 @@ async def run_analysis(
         if kind == "blocker_detection":
             return await service.detect_blockers()
         if kind == "acceptance_drafts":
-            return await service.draft_acceptance_criteria()
+            return await service.draft_acceptance_criteria(task_id=task_id)
         return await service.assess_release(sprint_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))

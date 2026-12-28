@@ -458,9 +458,10 @@ export function useGrooming() {
   });
 }
 
-/** Backlog drafts (#154): one pending_review proposal per click, approved on the Proposals page. */
-export function useDraftAcceptance() {
-  return useMutation({ mutationFn: () => runAnalysis('acceptance_drafts') });
+/** Backlog drafts (#154): one pending_review proposal per click, approved on the Proposals page.
+ *  With `taskId` (the task drawer's button, #196) the proposal holds that one item. */
+export function useDraftAcceptance(taskId?: string) {
+  return useMutation({ mutationFn: () => runAnalysis('acceptance_drafts', { task_id: taskId }) });
 }
 
 export function useLlmUsage(days = 7) {
