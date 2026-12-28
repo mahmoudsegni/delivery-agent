@@ -19,7 +19,7 @@ SARAH = TeamMember(id="m1", name="Sarah Chen", email="sarah@northwind.dev")
 LINKED = TeamMember(id="m2", name="Sarah Chen", email=SARAH.email, telegram_chat_id="42")
 
 
-def _wire(monkeypatch, *, webex, slack="", telegram=""):
+def _wire(monkeypatch, *, webex, slack="", telegram="", redirect=""):
     """Webex helper canned, clients recorded, tokens pinned. Returns the recorder."""
     sent = []
 
@@ -38,6 +38,7 @@ def _wire(monkeypatch, *, webex, slack="", telegram=""):
 
     for key, value in {"slack_bot_token": slack, "telegram_bot_token": telegram}.items():
         monkeypatch.setattr(settings, key, value)
+    monkeypatch.setattr(settings, "slack_redirect_to", redirect)
     monkeypatch.setattr(standup_tasks, "_deliver_to_member_webex", fake_webex)
     monkeypatch.setattr(standup_tasks, "TelegramClient", Recorder)
     monkeypatch.setattr(standup_tasks, "SlackClient", Recorder)
@@ -127,6 +128,15 @@ async def test_a_synthesized_email_is_not_dmed(monkeypatch):
     synthetic = TeamMember(id="m3", name="On Prem", email="sarah@delivery.local")
     assert await standup_tasks._deliver_to_member(synthetic, "Hello") == {"skipped": "no_real_email"}
     assert sent == []
+
+
+async def test_slack_test_mode_dms_a_synthesized_address_too(monkeypatch):
+    sent = _wire(
+        monkeypatch, webex={"skipped": "no_real_email"}, slack="xoxb-test", redirect="me@x.dev"
+    )
+    synthetic = TeamMember(id="m3", name="On Prem", email="sarah@delivery.local")
+    assert await standup_tasks._deliver_to_member(synthetic, "Hello") == {"sent": True}
+    assert sent == [(synthetic.email, "Hello")]  # the real client redirects
 
 
 async def test_nothing_configured_keeps_the_reason_the_result_carried(monkeypatch):

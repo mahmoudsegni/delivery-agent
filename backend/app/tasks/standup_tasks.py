@@ -58,7 +58,7 @@ async def _deliver_to_member_slack(member: TeamMember, text: str) -> dict:
     """Slack guards + DM for one member. Returns {"sent": True} or {"skipped": reason}."""
     if not settings.slack_bot_token:
         return {"skipped": "slack_not_configured"}
-    if not is_reachable(member.email):
+    if not (settings.slack_redirect_to or is_reachable(member.email)):
         # Synthesized by the ADO sync (on-prem gives DOMAIN\\user, not an email).
         return {"skipped": "no_real_email"}
     text = BriefService.to_slack_text(text)  # **bold** → *bold*, [label](url) → <url|label>

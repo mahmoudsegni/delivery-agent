@@ -226,7 +226,9 @@ command inbound but `/start` (`/help … /usage`,
 `/decisions`, `/approve` / `/reject`, `/skip`, `/off`, `/ask` — its answer lands a moment
 later in the same room — and `/reset`) via `POST /api/v1/webhooks/webex`, which
 needs a reachable `APP_PUBLIC_URL`
-(`SLACK_*` / `WEBEX_*`, fail-closed until `*_LIVE=true`).
+(`SLACK_*` / `WEBEX_*`, fail-closed until `*_LIVE=true`; `WEBEX_REDIRECT_TO` /
+`SLACK_REDIRECT_TO` is test mode — every DM goes to that one address, labelled with
+who it was meant for, and nothing else is sent).
 
 ### MCP server
 

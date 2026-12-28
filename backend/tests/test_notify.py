@@ -38,7 +38,7 @@ def _member(chat_id, email="sarah@northwind.dev"):
 
 async def _run(monkeypatch, members, *, telegram_token="t", webex_token="", live=False,
                webex_fails_first=False, slack_token="", slack_fails_first=False,
-               telegram_fails=(), telegram_down=False):
+               telegram_fails=(), telegram_down=False, slack_redirect=""):
     sent = []
 
     class FakeTelegram:
@@ -82,6 +82,7 @@ async def _run(monkeypatch, members, *, telegram_token="t", webex_token="", live
     monkeypatch.setattr(settings, "webex_live", live)
     monkeypatch.setattr(settings, "webex_redirect_to", "")
     monkeypatch.setattr(settings, "slack_bot_token", slack_token)
+    monkeypatch.setattr(settings, "slack_redirect_to", slack_redirect)
     result = await notify.notify_members(FakeSession(members), "hello")
     return result, sent
 
@@ -170,3 +171,10 @@ async def test_slack_refusal_skips_that_member_and_keeps_going(monkeypatch):
 async def test_synthesized_email_never_reaches_slack(monkeypatch):
     result, sent = await _run(monkeypatch, [_member(None, "sarah@delivery.local")], slack_token="s")
     assert result == {"sent": 0, "skipped": ["no_channel"]} and not sent
+
+
+async def test_slack_test_mode_takes_the_slack_branch_for_a_synthesized_address(monkeypatch):
+    synthetic = _member(None, "sarah@delivery.local")
+    result, sent = await _run(monkeypatch, [synthetic], slack_token="s", slack_redirect="me@x.dev")
+    assert result == {"sent": 1, "skipped": []}
+    assert sent == [("slack", "sarah@delivery.local")]  # the real client redirects

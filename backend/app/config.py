@@ -234,6 +234,10 @@ class Settings(BaseSettings):
     slack_signing_secret: str = ""
     # Fail-closed like webex_live: every send is blocked until deliberately true.
     slack_live: bool = False
+    # Test mode like webex_redirect_to: when set (an email), every Slack DM goes to
+    # this address instead, labelled with who it was meant for. Channel posts and
+    # webhook replies are not redirected — those still need slack_live.
+    slack_redirect_to: str = ""
 
     # ------------------------------------------------------------------
     # Release-confidence trend

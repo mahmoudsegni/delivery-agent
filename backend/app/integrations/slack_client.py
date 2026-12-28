@@ -61,9 +61,12 @@ class SlackClient:
             raise SlackError(resp.status_code, error)
         return body
 
-    async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        # Fail-closed: nothing leaves the box until SLACK_LIVE=true.
-        if not settings.slack_live:
+    async def _post(
+        self, path: str, payload: dict[str, Any], *, dm: bool = False
+    ) -> dict[str, Any]:
+        # Fail-closed: nothing leaves the box until SLACK_LIVE=true — except a DM
+        # in test mode, which only ever reaches SLACK_REDIRECT_TO.
+        if not settings.slack_live and not (dm and settings.slack_redirect_to):
             raise SlackRecipientError(403, "blocked: set SLACK_LIVE=true to post")
         async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
             resp = await client.post(f"{self._base}/{path}", json=payload, headers=self._headers)
@@ -81,10 +84,19 @@ class SlackClient:
         return await self._post("chat.postMessage", {"channel": channel, "text": text})
 
     async def send_to_email(self, email: str, text: str) -> dict[str, Any]:
-        """DM a member by email: users.lookupByEmail → conversations.open → chat.postMessage."""
-        user = await self._post("users.lookupByEmail", {"email": email})
-        dm = await self._post("conversations.open", {"users": user["user"]["id"]})
-        return await self._post("chat.postMessage", {"channel": dm["channel"]["id"], "text": text})
+        """DM a member by email: users.lookupByEmail → conversations.open → chat.postMessage.
+
+        With ``SLACK_REDIRECT_TO`` set (test mode) the DM goes to that address
+        instead, labelled with who it was meant for — the Webex twin's rule.
+        """
+        if settings.slack_redirect_to and email != settings.slack_redirect_to:
+            text = f"🧪 _Test mode — meant for {email}_\n\n{text}"
+            email = settings.slack_redirect_to
+        user = await self._post("users.lookupByEmail", {"email": email}, dm=True)
+        dm = await self._post("conversations.open", {"users": user["user"]["id"]}, dm=True)
+        return await self._post(
+            "chat.postMessage", {"channel": dm["channel"]["id"], "text": text}, dm=True
+        )
 
     async def get_email(self, user_id: str) -> str:
         """A Slack user's email (``users.info``) — inbound identity, the Webex ``personEmail`` equivalent.

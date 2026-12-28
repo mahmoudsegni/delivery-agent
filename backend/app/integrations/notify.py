@@ -56,7 +56,7 @@ async def notify_members(session: AsyncSession, text: str) -> dict:
                 logger.warning("DM skipped for %s: %s", member.email, exc)
                 skipped.append("not_on_webex")
                 continue
-        elif slack and is_reachable(member.email):
+        elif slack and (settings.slack_redirect_to or is_reachable(member.email)):
             try:
                 await slack.send_to_email(member.email, text)
             except SlackRecipientError as exc:

@@ -75,6 +75,7 @@ x-backend-env: &backend-env
   # Slack bot: morning brief to one channel (fail-closed like Webex)
   SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
   SLACK_LIVE: ${SLACK_LIVE:-false}
+  SLACK_REDIRECT_TO: ${SLACK_REDIRECT_TO:-}
   SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
   # Coding agent + Azure Repos (backend constructs the agent + serves repo endpoints)
   CODING_AGENT_PROVIDER: ${CODING_AGENT_PROVIDER:-mock}

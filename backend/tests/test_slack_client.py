@@ -13,13 +13,15 @@ from app.config import settings
 from app.integrations.slack_client import SlackClient, SlackError, SlackRecipientError
 
 
-def mount(monkeypatch, *, live=True, reply=None, by_path=None):
-    """A client on a recording transport; ``live`` flips the fail-closed gate.
+def mount(monkeypatch, *, live=True, reply=None, by_path=None, redirect=""):
+    """A client on a recording transport; ``live`` flips the fail-closed gate,
+    ``redirect`` pins test mode (``SLACK_REDIRECT_TO``).
 
     ``by_path`` answers per method (keyed by the last URL segment) and falls
     back to ``reply`` / the default, so single-call tests stay one-liners.
     """
     monkeypatch.setattr(settings, "slack_live", live)
+    monkeypatch.setattr(settings, "slack_redirect_to", redirect)
     calls: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -75,11 +77,15 @@ async def test_not_live_blocks_before_any_http(monkeypatch):
     assert info.value.status_code == 403 and calls == []
 
 
+# The two answers a DM needs: the lookup finds U1, the open returns D1.
+DM_ANSWERS = {
+    "users.lookupByEmail": httpx.Response(200, json={"ok": True, "user": {"id": "U1"}}),
+    "conversations.open": httpx.Response(200, json={"ok": True, "channel": {"id": "D1"}}),
+}
+
+
 async def test_send_to_email_looks_up_opens_the_dm_and_posts(monkeypatch):
-    client, calls = mount(monkeypatch, by_path={
-        "users.lookupByEmail": httpx.Response(200, json={"ok": True, "user": {"id": "U1"}}),
-        "conversations.open": httpx.Response(200, json={"ok": True, "channel": {"id": "D1"}}),
-    })
+    client, calls = mount(monkeypatch, by_path=DM_ANSWERS)
     body = await client.send_to_email("sarah@northwind.dev", "hi")
     assert body == {"ok": True, "ts": "1.2"}
     assert [(c["url"].rsplit("/", 1)[-1], c["json"]) for c in calls] == [
@@ -103,6 +109,29 @@ async def test_send_to_email_not_live_makes_no_calls(monkeypatch):
     with pytest.raises(SlackRecipientError):
         await client.send_to_email("sarah@northwind.dev", "hi")
     assert calls == []
+
+
+async def test_redirect_sends_every_dm_to_the_tester_without_live(monkeypatch):
+    tester = "tester@northwind.dev"
+    client, calls = mount(monkeypatch, live=False, redirect=tester, by_path=DM_ANSWERS)
+    await client.send_to_email("sarah@northwind.dev", "hi")
+    label = "🧪 _Test mode — meant for sarah@northwind.dev_\n\nhi"
+    assert [(c["url"].rsplit("/", 1)[-1], c["json"]) for c in calls] == [
+        ("users.lookupByEmail", {"email": tester}),
+        ("conversations.open", {"users": "U1"}),
+        ("chat.postMessage", {"channel": "D1", "text": label}),
+    ]
+
+
+async def test_redirect_leaves_channel_posts_blocked_and_the_tester_unlabelled(monkeypatch):
+    tester = "tester@northwind.dev"
+    client, calls = mount(monkeypatch, live=False, redirect=tester)
+    with pytest.raises(SlackRecipientError):
+        await client.post_message("C1", "hi")
+    assert calls == []
+    client, calls = mount(monkeypatch, live=False, redirect=tester, by_path=DM_ANSWERS)
+    await client.send_to_email(tester, "hi")
+    assert calls[-1]["json"] == {"channel": "D1", "text": "hi"}
 
 
 HOOK_URL = "https://hooks.slack.com/actions/A1/2/xyz"
