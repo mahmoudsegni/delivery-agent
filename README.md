@@ -258,7 +258,9 @@ add the header:
 - [x] GitHub Issues provider (dogfooded on this repo's own issues)
 - [x] Jira + Linear providers (see Integrations above)
 - [x] Read-only MCP server at `/mcp` (Claude/Cursor: snapshot, backlog, sprints, forecast)
+- [ ] MCP write surface behind the human gate — `propose_*` tools open proposals; nothing approves (#194)
 - [x] Slack adapter alongside Telegram — morning brief + watchdog DMs + standup Q&A in DM; inbound: `/decisions` with Approve / Deny buttons
+- [x] Weekly sprint report to the brief's targets (`SPRINT_REPORT_CRON` — numbers only, no LLM)
 - [x] Demo mode with pre-recorded agent sessions (no LLM key needed)
 - [x] Self-host quickscript (`./install.sh` — demo-mode `.env` on first run, `--dry-run` prints the plan)
 - [ ] Helm chart (when a Kubernetes user asks)
