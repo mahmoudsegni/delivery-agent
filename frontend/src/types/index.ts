@@ -708,7 +708,8 @@ export interface IntegrationHealth {
 export interface GroomingSummary {
   summary: { stale: number; unestimated: number; unassigned: number; duplicates: number; unrefined: number; autopilot_skipped: number };
   /** A `duplicate` item names the item it duplicates; absent for the other categories. */
-  items: { category: string; ref: string; title: string; days: number | null; of?: string }[];
+  /** Every row carries `task_id` — the Backlog page opens that task's drawer on click. */
+  items: { category: string; task_id: string; ref: string; title: string; days: number | null; of?: string }[];
 }
 
 export interface LlmUsage {

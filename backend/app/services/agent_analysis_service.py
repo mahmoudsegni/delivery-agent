@@ -410,6 +410,7 @@ class AgentAnalysisService:
             since = _aware(t.state_changed_at or t.updated_at or t.created_at)
             return {
                 "category": category,
+                "task_id": t.id,  # the Backlog hygiene rows open this task's drawer
                 "ref": item_ref(t),
                 "title": t.title,
                 "days": max(0, (as_of - since).days) if since else 0,

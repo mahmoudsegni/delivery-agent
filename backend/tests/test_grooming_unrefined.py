@@ -15,11 +15,13 @@ MEMBER = "11111111-1111-1111-1111-111111111111"
 
 
 def task(
-    title, external_id, *, description=None, points: int | None = 1, born=None, autopilot=None
+    title, external_id, *, description=None, points: int | None = 1, born=None, autopilot=None,
+    assignee: str | None = MEMBER,
 ):
     return Task(
+        id=f"task-{external_id}",  # what a flush would number (a detached row has none)
         title=title, status="todo", external_id=external_id, description=description,
-        story_points=points, assignee_id=MEMBER, external_created_at=born,
+        story_points=points, assignee_id=assignee, external_created_at=born,
         autopilot_state=autopilot,
     )
 
@@ -56,3 +58,30 @@ async def test_autopilot_passes_are_listed_after_the_unrefined_rows():
     assert [i["ref"] for i in data["items"] if i["category"] == "autopilot_skipped"] == ["#4120"]
     order = [i["category"] for i in data["items"]]
     assert order.index("unrefined") < order.index("autopilot_skipped") < order.index("unestimated")
+
+
+async def test_every_row_carries_the_task_id_the_backlog_drawer_opens():
+    rows = [
+        # Stale AND a duplicate AND unrefined; its lowercase twin; unrefined + unestimated +
+        # unassigned; described, pointed and skipped.
+        task("Purge old export archives", "4130", born=T0),
+        task("purge old export archives", "4140", born=T0.replace(day=2)),
+        task("Storefront badges", "4141", points=None, assignee=None),
+        task("Spike: vector search", "4142", description="pgvector vs eeve", autopilot="skipped"),
+    ]
+    # The stale query gets its own answer (one row); all_open answers every later set.
+    session = FakeSession(
+        [FakeResult(scalar=None), FakeResult(rows=rows[:1]), FakeResult(rows=rows)]
+    )
+    data = await AgentAnalysisService(session).grooming_data()
+    by_ref = {r.external_id: r.id for r in rows}
+    assert len(data["items"]) == 8
+    assert all(i["task_id"] == by_ref[i["ref"].lstrip("#")] for i in data["items"])
+    assert {
+        "stale",
+        "duplicate",
+        "unrefined",
+        "autopilot_skipped",
+        "unestimated",
+        "unassigned",
+    } <= {i["category"] for i in data["items"]}

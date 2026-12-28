@@ -190,6 +190,7 @@ button.hygiene-chip { cursor: pointer; }
 }
 .hygiene-item { display: flex; align-items: baseline; gap: 8px; padding: 4px 8px; font-size: 12.5px; border-radius: var(--radius-sm); }
 .hygiene-item:hover { background: var(--surface-2); }
+button.hygiene-item { width: 100%; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .hygiene-ref { font-family: var(--font-mono); font-size: 11px; color: var(--ink-mute); flex-shrink: 0; }
 .hygiene-title { color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hygiene-days { margin-left: auto; flex-shrink: 0; font-size: 11px; color: #B45309; }

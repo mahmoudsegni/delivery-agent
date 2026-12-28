@@ -24,7 +24,9 @@ const taskHours = (t: { estimated_hours: number | null; story_points: number | n
   t.estimated_hours ?? t.story_points ?? 0;
 
 /** Backlog hygiene chips (issue #56, drill-down #58): counts from /agent/grooming, click to see items. */
-function HygieneChips({ onOpenProposals }: { onOpenProposals: () => void }) {
+function HygieneChips(
+  { onOpenProposals, onOpenTask }: { onOpenProposals: () => void; onOpenTask: (id: string) => void },
+) {
   const { data } = useGrooming();
   const draft = useDraftAcceptance();
   const [open, setOpen] = useState<string | null>(null);
@@ -63,7 +65,13 @@ function HygieneChips({ onOpenProposals }: { onOpenProposals: () => void }) {
             <div className="hygiene-item">No {open} items — nice ✨</div>
           ) : (
             items.map((i) => (
-              <div key={i.ref} className="hygiene-item">
+              <button
+                key={i.ref}
+                type="button"
+                className="hygiene-item"
+                title="Open the task"
+                onClick={() => onOpenTask(i.task_id)}
+              >
                 <span className="hygiene-ref">{i.ref}</span>
                 <span className="hygiene-title">{i.title}</span>
                 {i.of ? (
@@ -71,7 +79,7 @@ function HygieneChips({ onOpenProposals }: { onOpenProposals: () => void }) {
                 ) : (
                   i.days !== null && <span className="hygiene-days">{i.days}d untouched</span>
                 )}
-              </div>
+              </button>
             ))
           )}
           {open === 'unrefined' && items.length > 0 && (
@@ -120,7 +128,8 @@ export function BacklogView({ teamFilter, onClearTeam, sprintId, onOpenProposals
 
   // Resolve the open run/task from the polled lists each render so drawers stay live.
   const openRun = openRunId ? agentRuns.find((r) => r.id === openRunId) : undefined;
-  const openTask = openTaskId ? tasks.find((t) => t.id === openTaskId) : undefined;
+  // allTasks, not the sprint-filtered `tasks`: a hygiene row may sit in another sprint.
+  const openTask = openTaskId ? allTasks.find((t) => t.id === openTaskId) : undefined;
 
   const rows = tasks
     .filter((t) => t.status === 'todo' || t.status === 'backlog')
@@ -146,7 +155,7 @@ export function BacklogView({ teamFilter, onClearTeam, sprintId, onOpenProposals
             <X size={13} strokeWidth={2.5} />
           </button>
         )}
-        <HygieneChips onOpenProposals={onOpenProposals} />
+        <HygieneChips onOpenProposals={onOpenProposals} onOpenTask={setOpenTaskId} />
         <div className="header-actions">
           <span className="mono" style={{ color: 'var(--ink-soft)', marginRight: 8, fontSize: 12, fontWeight: 600 }}>
             {visible.length} items · {totalHours}h total
