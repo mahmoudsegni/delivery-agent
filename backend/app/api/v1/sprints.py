@@ -5,7 +5,7 @@ import io
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.agent import ProposalResponse
@@ -36,8 +36,8 @@ logger = logging.getLogger(__name__)
 
 @router.get("", response_model=SprintListResponse)
 async def list_sprints(
-    skip: int = 0,
-    limit: int = 50,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1),
     status: str | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> SprintListResponse:
@@ -291,10 +291,8 @@ async def get_sprint_tasks(
             total=len(tasks),
         )
     except SprintNotFoundError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Sprint not found: {sprint_id}",
-        )
+        # The `status` query param shadows fastapi.status inside this function.
+        raise HTTPException(status_code=404, detail=f"Sprint not found: {sprint_id}")
 
 
 @router.post("/{sprint_id}/tasks", response_model=TaskListResponse)
