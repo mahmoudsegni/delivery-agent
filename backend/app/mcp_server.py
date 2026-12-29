@@ -24,6 +24,7 @@ from app.services.agent_analysis_service import AgentAnalysisService
 from app.services.brief_service import BriefService
 from app.services.dashboard_service import DashboardService
 from app.services.forecast_service import forecast as run_forecast
+from app.services.sprint_report_service import render_sprint_report, sprint_report_rows
 from app.services.sprint_service import SprintNotFoundError, SprintService
 from app.services.task_service import TaskService
 
@@ -33,7 +34,8 @@ server = MCPServer(
         "Read-only access to this team's delivery data: the live snapshot "
         "the morning brief is written from, the backlog, sprints, Monte "
         "Carlo completion forecasts, backlog-grooming hygiene, flow "
-        "metrics (cycle time, throughput, aging WIP), review-queue aging "
+        "metrics (cycle time, throughput, aging WIP), the weekly sprint "
+        "report (the week's numbers on demand), review-queue aging "
         "(how long decisions sit, agent vs human), and the decision queue "
         "(which decisions are waiting on a human right now). Call "
         "delivery_snapshot first — it usually answers 'what's going on' "
@@ -223,6 +225,16 @@ async def capacity() -> str:
                 "members": [r.model_dump(mode="json") for r in rows],
             }
         )
+
+
+@server.tool()
+async def sprint_report() -> str:
+    """The weekly sprint report on demand — the same text the Friday push and
+    /report send ("text") plus its numbers: done this week vs last, agent-merged
+    share, review aging, blockers and the decision queue."""
+    async with async_session_maker() as db:
+        rows = await sprint_report_rows(db)
+    return json.dumps({"text": render_sprint_report(rows), **rows}, default=str)
 
 
 # ponytail: DNS-rebinding protection off — same posture as the REST API

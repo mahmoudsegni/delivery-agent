@@ -28,6 +28,7 @@ from app.services.agent_analysis_service import AgentAnalysisService
 from app.services.ask_service import AskService
 from app.services.brief_service import BriefService
 from app.services.proposal_executor import apply_decision
+from app.services.sprint_report_service import render_sprint_report
 from app.services.sprint_service import SprintNotFoundError
 from app.services.standup_service import AnswerResult, StandupService
 from app.services.team_service import TeamService
@@ -1424,3 +1425,52 @@ async def test_apply_decision_records_reviewer_and_guards_state():
         await apply_decision(session, UUID(p.id), approve=True, reason=None, reviewer="x")
     with pytest.raises(LookupError):
         await apply_decision(_DecisionSession(None), UUID(p.id), approve=True, reason=None, reviewer="x")
+
+
+# ------------------------------------------------------------------
+# /report (issue #195): the Friday text on demand
+# ------------------------------------------------------------------
+
+_REPORT_ROWS = {
+    "until": datetime(2026, 12, 18, 9, tzinfo=timezone.utc),  # a Friday, 09:00Z
+    "sprint": None,
+    "done_this_week": 5,
+    "done_last_week": 3,
+    "finished_tasks": 0,
+    "agent_done_tasks": 0,
+    "agent_share": None,
+    "review_threshold_days": settings.review_aging_days,
+    "review_stuck": 0,
+    "review_oldest_days": None,
+    "blockers_total": 0,
+    "blockers": [],
+    "waiting": 0,
+    "waiting_escalated": 0,
+    "waiting_oldest_hours": None,
+}
+
+
+async def _run_report(monkeypatch, *, member=True):
+    async def _rows(session):
+        return _REPORT_ROWS
+
+    monkeypatch.setattr(commands, "sprint_report_rows", _rows)
+    client, recorded = await _run(monkeypatch, "/report", member=member)
+    return client, recorded
+
+
+async def test_report_answers_with_the_weekly_text(monkeypatch):
+    client, recorded = await _run_report(monkeypatch)
+    assert not recorded  # a read, never a standup answer
+    assert client.sent[0][1] == render_sprint_report(_REPORT_ROWS)
+    assert client.sent[0][1].startswith("📅 Weekly report 12 Dec–18 Dec — no active sprint")
+
+
+async def test_report_unlinked_chat(monkeypatch):
+    client, _ = await _run_report(monkeypatch, member=False)
+    assert "/start <code>" in client.sent[0][1]
+
+
+async def test_help_lists_report(monkeypatch):
+    client, _ = await _run(monkeypatch, "/help")
+    assert "/report — the week's numbers" in client.sent[0][1]

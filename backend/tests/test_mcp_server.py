@@ -1,5 +1,5 @@
 """MCP endpoint contract (#16): the mounted Streamable HTTP app answers a
-real JSON-RPC handshake and exposes the ten read-only tools.
+real JSON-RPC handshake and exposes the eleven read-only tools.
 
 No DB, no network (test_forecast philosophy): we drive the full FastAPI app
 in-process — through the /mcp mount and its lifespan — and only exercise
@@ -85,6 +85,7 @@ def test_mcp_mount_handshake_and_tool_registry():
         "decisions",
         "blockers",
         "capacity",
+        "sprint_report",
     }
 
 
@@ -124,6 +125,46 @@ def test_blockers_and_capacity_tools(monkeypatch):
         "sprint": {"id": "00000000-0000-0000-0000-000000000001", "name": "Sprint 2401"},
         "members": [row.model_dump(mode="json")],
     }
+
+
+def test_sprint_report_tool_carries_the_text_and_the_numbers(monkeypatch):
+    """The /report twin (#195): the Friday text under "text", the rows beside it."""
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock
+
+    import app.mcp_server as m
+    from app.services.sprint_report_service import render_sprint_report
+
+    rows = {
+        "until": datetime(2026, 12, 18, 9, tzinfo=timezone.utc),
+        "sprint": None,
+        "done_this_week": 5,
+        "done_last_week": 3,
+        "finished_tasks": 0,
+        "agent_done_tasks": 0,
+        "agent_share": None,
+        "review_threshold_days": settings.review_aging_days,
+        "review_stuck": 0,
+        "review_oldest_days": None,
+        "blockers_total": 0,
+        "blockers": [],
+        "waiting": 0,
+        "waiting_escalated": 0,
+        "waiting_oldest_hours": None,
+    }
+    seen = []
+
+    async def _rows(db):
+        seen.append(db)
+        return rows
+
+    maker = AsyncMock()
+    monkeypatch.setattr(m, "async_session_maker", lambda: maker)
+    monkeypatch.setattr(m, "sprint_report_rows", _rows)
+    out = json.loads(asyncio.run(m.sprint_report()))
+    assert out.pop("text") == render_sprint_report(rows)
+    assert out == {**rows, "until": "2026-12-18 09:00:00+00:00"}
+    assert seen == [maker.__aenter__.return_value]  # the session the maker entered
 
 
 def test_decision_row_carries_age_not_reasoning():

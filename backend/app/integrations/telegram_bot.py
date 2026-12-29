@@ -5,7 +5,7 @@ Run as a standalone process: ``python -m app.integrations.telegram_bot``.
 Responsibilities:
 - Long-poll getUpdates (offset persisted in Redis so restarts don't replay).
 - ``/start <code>``  -> link a Telegram account to a TeamMember.
-- ``/status /confidence /forecast /blockers /groom /team /flow /usage /decisions``
+- ``/status /confidence /forecast /blockers /groom /team /flow /usage /decisions /report``
   -> the read commands in ``commands.py`` (linked chats only).
 - ``/approve <id> [reason]`` / ``/reject <id> <reason>`` -> decide one of those from chat (linked chats only).
 - ``/skip [reason]`` -> mark yourself out of the open standup round (no nudges, not missing).

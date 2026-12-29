@@ -212,7 +212,8 @@ an issue edit and fires one event per issue; each schedules a sync.
 
 Weekly sprint report (`SPRINT_REPORT_CRON`, off until set): the week's numbers — done this
 week vs last, agent-merged share, review aging, blockers, waiting-on-you — pushed to the
-brief's targets on the last working day, deterministic (no LLM).
+brief's targets on the last working day, deterministic (no LLM). The same text on demand:
+`/report` in chat, `sprint_report()` over MCP.
 
 Chat transports: Telegram = standups + commands; Slack = morning brief + approved
 standup digest + watchdog DMs + standup questions answered right in the DM + inbound
@@ -240,7 +241,7 @@ about the sprint instead of opening the dashboard:
 claude mcp add --transport http delivery-agent http://localhost:8002/mcp
 ```
 
-Ten tools, all thin reads over the same services the REST API uses:
+Eleven tools, all thin reads over the same services the REST API uses:
 `delivery_snapshot` (stream health, confidence trend, active sprint, latest
 standup, pending proposals — one call), `backlog`, `sprints`, `forecast`
 (Monte Carlo completion odds), `grooming` (backlog hygiene: stale, unestimated,
@@ -249,8 +250,9 @@ autopilot-skipped — the autopilot's triage passed on them),
 `flow` (cycle time, throughput, stage waits), `review_aging` (how long
 decisions sit, agent vs human), `decisions` (what is waiting on a human
 right now, escalations first — so the agent can nudge you), `blockers`
-(what is stuck right now — same facts as `/blockers`) and `capacity`
-(per-member load vs hours for the active sprint — same rows as `/team`).
+(what is stuck right now — same facts as `/blockers`), `capacity`
+(per-member load vs hours for the active sprint — same rows as `/team`) and
+`sprint_report` (the weekly report's text plus its numbers — same text as `/report`).
 No writes, no LLM key needed. With `PASSCODE` set, set `MCP_TOKEN` too and
 add the header:
 `claude mcp add --transport http --header "Authorization: Bearer <MCP_TOKEN>" delivery-agent https://<host>/mcp`.

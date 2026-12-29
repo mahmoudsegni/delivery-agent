@@ -25,11 +25,12 @@ from app.services.brief_service import BriefService
 from app.services.confidence_service import ConfidenceService
 from app.services.dashboard_service import DashboardService
 from app.services.forecast_service import forecast
+from app.services.sprint_report_service import render_sprint_report, sprint_report_rows
 from app.services.sprint_service import SprintNotFoundError, SprintService
 
 READ_COMMANDS = frozenset(
     {"/status", "/confidence", "/forecast", "/blockers", "/groom", "/team", "/flow",
-     "/usage", "/decisions"}
+     "/usage", "/decisions", "/report"}
 )
 
 _HELP_TEXT = (
@@ -44,6 +45,7 @@ _HELP_TEXT = (
     "/groom — backlog hygiene: stale, unestimated, unassigned, duplicate titles, unrefined, autopilot-skipped (no LLM needed)\n"
     "/usage — LLM spend, last 7 days\n"
     "/decisions — what's waiting on you: pending approvals, escalations first\n"
+    "/report — the week's numbers: done vs last week, agent share, review aging, blockers, waiting (no LLM needed)\n"
     "/approve <id> [reason] — approve a pending proposal (ids come from /decisions)\n"
     "/reject <id> <reason> — reject a pending proposal\n"
     "/skip <reason> — mark yourself out of today's standup\n"
@@ -360,4 +362,6 @@ async def run_command(
             settings.app_public_url,
             datetime.now(timezone.utc),
         )
+    if command == "/report":
+        return render_sprint_report(await sprint_report_rows(session))
     return f"Unknown command {command}. Send /help to see what I understand."
