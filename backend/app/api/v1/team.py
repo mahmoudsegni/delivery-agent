@@ -60,8 +60,8 @@ async def team_calendar_ics(db: AsyncSession = Depends(get_db)) -> Response:
 
 @router.get("/members", response_model=TeamMemberListResponse)
 async def list_team_members(
-    skip: int = 0,
-    limit: int = 50,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1),
     db: AsyncSession = Depends(get_db),
 ) -> TeamMemberListResponse:
     """
