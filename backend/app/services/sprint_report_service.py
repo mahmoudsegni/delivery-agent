@@ -107,6 +107,11 @@ def _sprint_line(sprint: Sprint, today: date) -> dict[str, Any]:
     }
 
 
+def quiet_week(rows: dict[str, Any]) -> bool:
+    """Nothing done, nothing stuck, nothing waiting: the report has nothing to say (#193)."""
+    return not any(rows[k] for k in ("done_this_week", "review_stuck", "blockers_total", "waiting"))
+
+
 def render_sprint_report(rows: dict[str, Any]) -> str:
     """Plain text — one message for every transport (Telegram sends no parse_mode)."""
     today = team_today(rows["until"])

@@ -212,8 +212,9 @@ an issue edit and fires one event per issue; each schedules a sync.
 
 Weekly sprint report (`SPRINT_REPORT_CRON`, off until set): the week's numbers — done this
 week vs last, agent-merged share, review aging, blockers, waiting-on-you — pushed to the
-brief's targets on the last working day, deterministic (no LLM). The same text on demand:
-`/report` in chat, `sprint_report()` over MCP.
+brief's targets on the last working day, deterministic (no LLM) and silent on an empty week
+(nothing done, nothing stuck, nothing waiting on anyone). The same text on demand: `/report`
+in chat, `sprint_report()` over MCP.
 
 Chat transports: Telegram = standups + commands; Slack = morning brief + approved
 standup digest + watchdog DMs + standup questions answered right in the DM + inbound

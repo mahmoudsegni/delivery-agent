@@ -8,6 +8,7 @@ on the report module; the task runs inline with ``create_task_session`` and
 reloads celery_app, so only the default (off) is pinned here.
 """
 
+import logging
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -57,13 +58,12 @@ def _stuck(*days_ago):
     ]
 
 
-def _wire(monkeypatch, blockers=1):
+# queue: the decision queue as (escalated, hours waiting) — one escalated, the oldest 30h
+def _wire(monkeypatch, blockers=1, queue=((True, 30), (False, 5), (False, 1), (False, 9))):
     async def _detect(self):
         return {"blockers": [{"description": f"blocker {i}"} for i in range(blockers)]}
 
     async def _items(db):
-        # (escalated, hours waiting): one escalated, the oldest 30h
-        queue = ((True, 30), (False, 5), (False, 1), (False, 9))
         return [
             SimpleNamespace(escalated=esc, created_at=UNTIL - timedelta(hours=h))
             for esc, h in queue
@@ -76,6 +76,23 @@ def _wire(monkeypatch, blockers=1):
 async def _rows(db, monkeypatch, blockers=1):
     _wire(monkeypatch, blockers)
     return await svc.sprint_report_rows(db, until=UNTIL)
+
+
+class _Ctx:
+    """The task-session context: ``create_task_session`` replaced, ``sess`` handed straight back."""
+
+    def __init__(self, sess):
+        self.sess = sess
+
+    async def __aenter__(self):
+        return self.sess
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+def _wire_task(monkeypatch, db):
+    monkeypatch.setattr(brief_tasks, "create_task_session", lambda: _Ctx(db))
 
 
 async def test_the_window_counts_this_week_and_last_and_skips_backfill(monkeypatch):
@@ -206,36 +223,56 @@ def test_render_carries_every_number():
     )
 
 
+def test_one_moved_number_still_sends():
+    quiet = {
+        "done_this_week": 0,
+        "review_stuck": 0,
+        "blockers_total": 0,
+        "waiting": 0,
+        "done_last_week": 5,  # not an input: a drop from last week is still silence
+        "sprint": {"ended_days_ago": 2},  # nor is the sprint line: a sprint that ended
+    }
+    assert svc.quiet_week(quiet)
+    for key in ("done_this_week", "review_stuck", "blockers_total", "waiting"):
+        assert not svc.quiet_week({**quiet, key: 1}), key
+
+
 def test_the_task_pushes_one_text_on_every_transport(monkeypatch):
-    class _Ctx:
-        def __init__(self, sess):
-            self.sess = sess
-
-        async def __aenter__(self):
-            return self.sess
-
-        async def __aexit__(self, *exc):
-            return False
-
     sent = []
 
     async def _push(text, telegram_text):
         sent.append((text, telegram_text))
         return {"pushed": 1, "skipped": None}
 
+    db = _Sess(_sprint(), SimpleNamespace(this_week=5, last_week=3), (5, 2), _stuck(4))
     _wire(monkeypatch)
-    monkeypatch.setattr(
-        brief_tasks,
-        "create_task_session",
-        lambda: _Ctx(
-            _Sess(_sprint(), SimpleNamespace(this_week=5, last_week=3), (5, 2), _stuck(4))
-        ),
-    )
+    _wire_task(monkeypatch, db)
     monkeypatch.setattr(brief_tasks, "push_text", _push)
     out = brief_tasks.generate_sprint_report()  # inline: no broker on this box
     assert len(sent) == 1 and sent[0][0] == sent[0][1] == out["report"]
     assert "✅ Done: 5 this week (↑ vs 3 last week)" in out["report"]
     assert out["pushed"] == 1
+
+
+def test_an_empty_week_pushes_nothing_and_the_log_says_why(monkeypatch, caplog):
+    sent = []
+
+    async def _push(text, telegram_text):
+        sent.append(text)
+        return {"pushed": 1, "skipped": None}
+
+    db = _Sess(_sprint(), SimpleNamespace(this_week=0, last_week=0), (0, 0), [])
+    _wire(monkeypatch, blockers=0, queue=())
+    _wire_task(monkeypatch, db)
+    monkeypatch.setattr(brief_tasks, "push_text", _push)
+    with caplog.at_level(logging.INFO, logger="app.tasks.brief_tasks"):
+        out = brief_tasks.generate_sprint_report()
+    assert sent == []
+    assert out == {"skipped": "quiet", "report": out["report"]}
+    assert "Done: 0 this week" in out["report"] and "Waiting on you: 0" in out["report"]
+    assert [r.getMessage() for r in caplog.records if "withheld" in r.getMessage()] == [
+        "Weekly sprint report withheld: nothing done, stuck or waiting this week"
+    ]
 
 
 def test_the_beat_entry_is_off_until_a_crontab_is_set():

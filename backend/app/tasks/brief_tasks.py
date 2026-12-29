@@ -21,7 +21,7 @@ from app.integrations.telegram_client import TelegramClient
 from app.integrations.webex_client import WebexClient
 from app.models.brief import Brief
 from app.services.brief_service import BriefService
-from app.services.sprint_report_service import render_sprint_report, sprint_report_rows
+from app.services.sprint_report_service import quiet_week, render_sprint_report, sprint_report_rows
 from app.tasks.celery_app import celery_app
 from app.tasks.db import create_task_session
 
@@ -111,7 +111,11 @@ def generate_morning_brief(self: Task) -> dict:
 
 async def _sprint_report() -> dict[str, Any]:
     async with create_task_session() as session:
-        text = render_sprint_report(await sprint_report_rows(session))
+        rows = await sprint_report_rows(session)
+    text = render_sprint_report(rows)
+    if quiet_week(rows):  # AutoScout24 Nex's rule: if there is nothing to say, say nothing
+        logger.info("Weekly sprint report withheld: nothing done, stuck or waiting this week")
+        return {"skipped": "quiet", "report": text}
     push = await push_text(text, text)  # plain text reads the same on every transport
     return {"report": text, **push}
 
