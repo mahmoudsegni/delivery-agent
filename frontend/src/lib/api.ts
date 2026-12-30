@@ -162,10 +162,10 @@ export async function createSprint(body: SprintCreate): Promise<Sprint> {
   return json<Sprint>(await apiFetch('/api/v1/sprints', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) }));
 }
 
-// The two lifecycle moves. A Board-created sprint stays "planning" until
+// The lifecycle moves. A Board-created sprint stays "planning" until
 // activate runs (a tracker's sync flips the status by dates otherwise), and only
 // complete ever writes "completed" — the status the retro draft and the velocity
-// history key on.
+// history key on — and cancel abandons a sprint that never gets there.
 export async function sprintLifecycle(sprintId: string, action: SprintLifecycleAction): Promise<Sprint> {
   return json<Sprint>(
     await apiFetch(`/api/v1/sprints/${sprintId}/${action}`, { method: 'POST', headers: JSON_HEADERS }),

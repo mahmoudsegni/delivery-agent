@@ -15,7 +15,7 @@ interface Row {
   dates: string;
   items: number;
   hours: number;
-  group: 'active' | 'upcoming' | 'completed';
+  group: 'active' | 'upcoming' | 'completed' | 'cancelled';
   dayTotal?: number;          // only for an in-flight sprint
   dayLeft?: number;
   elapsed?: number;
@@ -70,6 +70,7 @@ const GROUP_LABEL: Record<Row['group'], string> = {
   active: 'Active',
   upcoming: 'Upcoming',
   completed: 'Completed',
+  cancelled: 'Cancelled',
 };
 
 /**
@@ -114,7 +115,13 @@ export function SprintSwitcher({ sprintId, onSelectSprint }: SprintSwitcherProps
     const toRow = (s: Sprint): Row => {
       const st = stats.get(s.id) ?? { items: 0, hours: 0 };
       const group: Row['group'] =
-        s.status === 'active' ? 'active' : s.status === 'planning' ? 'upcoming' : 'completed';
+        s.status === 'active'
+          ? 'active'
+          : s.status === 'planning'
+            ? 'upcoming'
+            : s.status === 'cancelled'
+              ? 'cancelled'
+              : 'completed';
       const row: Row = {
         id: s.id,
         name: s.name,
@@ -151,7 +158,7 @@ export function SprintSwitcher({ sprintId, onSelectSprint }: SprintSwitcherProps
   const matches = (r: Row) => !q || r.name.toLowerCase().includes(q.toLowerCase());
   const showAll = !q || matches(allRow);
 
-  const grouped = (['active', 'upcoming', 'completed'] as const).map((g) => ({
+  const grouped = (['active', 'upcoming', 'completed', 'cancelled'] as const).map((g) => ({
     group: g,
     rows: rows.filter((r) => r.group === g && matches(r)),
   })).filter((s) => s.rows.length > 0);
@@ -343,7 +350,7 @@ export function SprintSwitcher({ sprintId, onSelectSprint }: SprintSwitcherProps
             <span className={`swx-pill${selected.overdue ? ' swx-late' : ''}`}>
               {selected.id === null ? 'No sprint filter'
                 : selected.overdue ? 'Overdue'
-                : selected.group === 'completed' ? 'Completed' : 'Active'}
+                : GROUP_LABEL[selected.group]}
             </span>
           )}
         </span>

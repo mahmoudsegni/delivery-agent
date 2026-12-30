@@ -13,7 +13,7 @@ export function draftAvailability(
   };
 }
 
-export type SprintLifecycleAction = 'activate' | 'complete';
+export type SprintLifecycleAction = 'activate' | 'complete' | 'cancel';
 
 // The one lifecycle move a sprint's status allows. A sprint created on the Board
 // is "planning" (the switcher says "upcoming") until someone sets it active, and
@@ -25,6 +25,13 @@ export function nextLifecycleAction(
   if (status === 'planning') return { action: 'activate', label: 'Set active' };
   if (status === 'active') return { action: 'complete', label: 'Complete sprint' };
   return null;
+}
+
+// Cancel is the escape hatch beside that one move, behind its own confirm: a
+// planning or active sprint can be abandoned, and a cancelled one is terminal —
+// no velocity, no retro, nothing left to move.
+export function canCancel(status: string): boolean {
+  return status === 'planning' || status === 'active';
 }
 
 export const DRAFT_BUTTONS: ReadonlyArray<{ kind: SprintDraftKind; label: string }> = [

@@ -362,6 +362,22 @@ async def test_sync_sprints_re_dates_existing_rows_and_fills_a_missing_stream(mo
     assert mapping == {"A": "sp-a", "B": "sp-b"}
 
 
+async def test_sync_sprints_leaves_a_cancelled_sprint_cancelled(monkeypatch):
+    # Cancelled is the Sprint page's terminal status: the tracker's dates still
+    # win, but a sprint someone cancelled does not come back as active.
+    old = TEAM_DAY - timedelta(days=60)
+    c = Sprint(
+        id="sp-c", name="C", start_date=old, end_date=old, status="cancelled", stream_id="st-0"
+    )
+    provider = _Provider(
+        sprints=[_es("C", TEAM_DAY - timedelta(days=3), TEAM_DAY + timedelta(days=11))]
+    )
+    tasks = [_ext(1, sprint_name="C")]
+    session = _rig(monkeypatch, [[c], None])
+    await TaskService(session)._sync_sprints(provider, tasks)
+    assert (c.status, c.start_date) == ("cancelled", TEAM_DAY - timedelta(days=3))
+
+
 async def test_sync_sprints_is_best_effort(monkeypatch):
     session = _rig(monkeypatch, [])
     provider = _Provider(sprints=[_es("Sprint A")])

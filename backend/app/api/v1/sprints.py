@@ -197,6 +197,38 @@ async def complete_sprint(
         )
 
 
+@router.post("/{sprint_id}/cancel", response_model=SprintResponse)
+async def cancel_sprint(
+    sprint_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> SprintResponse:
+    """Cancel a sprint that never completed (planning or active).
+
+    Today's burndown point is taken first when the sprint was active, for the
+    reason ``complete`` takes it — and here, not in the service, for the same
+    import-cycle reason. Open items stay in the sprint; the tracker's iteration
+    is left alone.
+    """
+    service = SprintService(db)
+    try:
+        sprint = await service.get_sprint(sprint_id)
+        if sprint.status == "active":
+            await ConfidenceService(db).snapshot_sprint(str(sprint_id))
+        sprint = await service.cancel_sprint(sprint_id)
+        await db.commit()
+        return SprintResponse.model_validate(sprint)
+    except SprintNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Sprint not found: {sprint_id}",
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+
+
 @router.post(
     "/{sprint_id}/release-notes",
     response_model=ProposalResponse,

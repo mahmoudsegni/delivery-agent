@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { draftAvailability, nextLifecycleAction } from './draftActions';
+import { canCancel, draftAvailability, nextLifecycleAction } from './draftActions';
 
 describe('nextLifecycleAction', () => {
   it('planning → Set active, active → Complete sprint', () => {
@@ -10,6 +10,13 @@ describe('nextLifecycleAction', () => {
   it('completed / cancelled: nothing left to move', () => {
     expect(nextLifecycleAction('completed')).toBeNull();
     expect(nextLifecycleAction('cancelled')).toBeNull();
+  });
+
+  it('canCancel: planning and active only — a finished sprint stays finished', () => {
+    expect(canCancel('planning')).toBe(true);
+    expect(canCancel('active')).toBe(true);
+    expect(canCancel('completed')).toBe(false);
+    expect(canCancel('cancelled')).toBe(false);
   });
 });
 

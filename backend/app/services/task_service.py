@@ -469,7 +469,10 @@ class TaskService:
             else:
                 sprint.start_date = start
                 sprint.end_date = end
-                sprint.status = status
+                # Cancelled is terminal (the Sprint page's own rule): the
+                # dates follow the tracker, the status does not come back.
+                if sprint.status != "cancelled":
+                    sprint.status = status
                 if stream_id and sprint.stream_id is None:
                     sprint.stream_id = stream_id
             touched[name] = sprint

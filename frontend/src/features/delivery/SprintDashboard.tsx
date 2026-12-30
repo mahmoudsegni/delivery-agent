@@ -4,7 +4,7 @@ import {
   useBurndown, useDeleteSprint, useForecast, useSnapshotSprint, useSprintDashboard, useSprints, useSprintDraft, useSprintLifecycle, useVelocity,
 } from '../../hooks/useApi';
 import { SprintFormModal } from '../board/SprintFormModal';
-import { DRAFT_BUTTONS, draftAvailability, nextLifecycleAction } from '../../lib/draftActions';
+import { DRAFT_BUTTONS, canCancel, draftAvailability, nextLifecycleAction } from '../../lib/draftActions';
 import { errMsg } from '../../lib/helpers';
 import { agentShareTrend } from '../../lib/agentShareTrend';
 import { BarChart, Legend, LineChart, Meter, HBars, shortDate, money } from '../../ui/charts';
@@ -56,6 +56,7 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
   const del = useDeleteSprint();
   const [showAll, setShowAll] = useState(false);
   const [confirmComplete, setConfirmComplete] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -202,6 +203,11 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
           >
             Edit sprint
           </Button>
+          {canCancel(dash.status) && (
+            <Button variant="ghost" onClick={() => setConfirmCancel(true)}>
+              Cancel sprint
+            </Button>
+          )}
           <Button
             variant="ghost"
             icon={<Trash2 size={14} strokeWidth={2.5} />}
@@ -211,6 +217,38 @@ export function SprintDashboard({ sprintId, onSelectSprint, onOpenProposals }: P
           </Button>
         </div>
       </header>
+
+      {confirmCancel && (
+        <Modal
+          title={`Cancel ${dash.name}?`}
+          onClose={() => setConfirmCancel(false)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setConfirmCancel(false)}>Keep it</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setConfirmCancel(false);
+                  // Same pin as completion: the dashboard must not drift to
+                  // whichever sprint is active once this one stops being it.
+                  onSelectSprint(dash.sprint_id);
+                  lifecycle.mutate({ sprintId: dash.sprint_id, action: 'cancel' });
+                }}
+              >
+                Cancel sprint
+              </Button>
+            </>
+          }
+        >
+          <p>
+            {openItems > 0
+              ? `${openItems} of ${dash.total_tasks} items are still open and stay in this sprint. `
+              : 'Every item is done. '}
+            The sprint moves to Cancelled, earns no velocity and unlocks no retro. It cannot be
+            reactivated — set up a new sprint instead.
+          </p>
+        </Modal>
+      )}
 
       {showEdit && (
         // The dashboard response carries all five fields — no second lookup.

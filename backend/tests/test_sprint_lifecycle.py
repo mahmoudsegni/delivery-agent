@@ -1,9 +1,12 @@
-"""Sprint lifecycle moves — /sprints/{id}/activate and /complete (issue #156).
+"""Sprint lifecycle moves — /sprints/{id}/activate and /complete (issue #156),
+/cancel on top of them.
 
 No network, no DB. A queue-backed session answers get_sprint, then the velocity
 sum; ConfidenceService.snapshot_sprint is replaced by a recorder that notes
 the sprint's status *at call time* — the sprint object is shared with the
-service, so "active" there means the point was taken before the flip.
+service, so "active" there means the point was taken before the flip. The
+cancel route reads the sprint once more before the service does (it needs the
+status to decide on the snapshot), so its sessions carry the sprint twice.
 """
 
 from datetime import date, datetime
@@ -100,6 +103,14 @@ def _post(db, action):
         app.dependency_overrides.clear()
 
 
+def _cancel_db(sprint):
+    # get_sprint runs in the route (to decide on the snapshot) and again in
+    # the service; the second answer is the sprint again, never the velocity sum.
+    db = _Session(sprint)
+    db.answers[1] = _Result(one=sprint)
+    return db
+
+
 # ---- SprintService ----
 
 
@@ -167,4 +178,65 @@ def test_activate_route_maps_the_refusal_to_400(monkeypatch):
     r = _post(_Session(sprint), "activate")
     assert r.status_code == 400
     assert r.json()["detail"] == "Can only activate sprints in 'planning' status, got: active"
+    assert seen == []
+
+
+# ---- cancel ----
+
+
+@pytest.mark.parametrize("status", ["completed", "cancelled"])
+async def test_cancel_refuses_a_finished_sprint(status):
+    db = _Session(_sprint(status))
+    with pytest.raises(
+        ValueError,
+        match=f"Can only cancel sprints in 'planning' or 'active' status, got: {status}",
+    ):
+        await SprintService(db).cancel_sprint(SPRINT_ID)
+    assert len(db.stmts) == 1  # refused before any write
+    assert db.commits == 0
+
+
+@pytest.mark.parametrize("status", ["planning", "active"])
+async def test_cancel_marks_the_sprint_and_asks_for_no_velocity(status):
+    db = _Session(_sprint(status))
+    assert (await SprintService(db).cancel_sprint(SPRINT_ID)).status == "cancelled"
+    assert len(db.stmts) == 1  # no velocity sum — a cancelled sprint earns none
+
+
+def test_cancel_route_snapshots_an_active_sprint_first(monkeypatch):
+    sprint = _sprint()
+    seen = _recorder(monkeypatch, sprint)
+    db = _cancel_db(sprint)
+    r = _post(db, "cancel")
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["velocity"]) == ("cancelled", None)
+    assert seen == ["active"]  # the point is taken before the flip
+    assert db.commits == 1
+
+
+def test_cancel_route_takes_no_snapshot_for_a_planning_sprint(monkeypatch):
+    sprint = _sprint("planning")
+    seen = _recorder(monkeypatch, sprint)
+    r = _post(_cancel_db(sprint), "cancel")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "cancelled"
+    assert seen == []
+
+
+def test_cancel_route_maps_the_refusal_to_400(monkeypatch):
+    seen = _recorder(monkeypatch, _sprint("completed"))
+    r = _post(_cancel_db(_sprint("completed")), "cancel")
+    assert r.status_code == 400
+    assert (
+        r.json()["detail"]
+        == "Can only cancel sprints in 'planning' or 'active' status, got: completed"
+    )
+    assert seen == []
+
+
+def test_cancel_route_maps_a_missing_sprint_to_404(monkeypatch):
+    seen = _recorder(monkeypatch, _sprint())
+    r = _post(_cancel_db(None), "cancel")
+    assert r.status_code == 404
+    assert r.json()["detail"] == f"Sprint not found: {SPRINT_ID}"
     assert seen == []

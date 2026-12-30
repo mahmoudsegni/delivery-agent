@@ -371,6 +371,25 @@ class SprintService:
         await self.db.refresh(sprint)
         return sprint
 
+    async def cancel_sprint(self, sprint_id: UUID) -> Sprint:
+        """Cancel a sprint that never completed: planning or active only.
+
+        No velocity, no retro — a cancelled sprint is a dead one, and
+        ``nextLifecycleAction`` leaves it alone. Open items stay in the sprint
+        as they do on completion.
+        """
+        sprint = await self.get_sprint(sprint_id)
+
+        if sprint.status not in ("planning", "active"):
+            raise ValueError(
+                f"Can only cancel sprints in 'planning' or 'active' status, got: {sprint.status}"
+            )
+
+        sprint.status = "cancelled"
+        await self.db.flush()
+        await self.db.refresh(sprint)
+        return sprint
+
     async def get_active_sprint(self) -> Sprint | None:
         """The active sprint: the most recently started one when streams run in parallel.
 
