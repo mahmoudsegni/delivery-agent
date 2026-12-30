@@ -278,6 +278,7 @@ class BriefService:
             return brief
 
         snapshot = await self.assemble_snapshot()
+        quiet = self.quiet_morning(snapshot)
         data = await groq_json(
             self._build_prompt(on_date, snapshot), _BRIEF_SYSTEM_PROMPT, feature="brief"
         )
@@ -295,10 +296,28 @@ class BriefService:
             "out": data.get("out", []),
             "numbers": data.get("numbers", {}),
             "narrative": data.get("narrative", ""),
+            # Computed, not written: the push gate reads it (brief_tasks).
+            "quiet": quiet,
         }
         await self.db.flush()
         logger.info("Generated morning brief for %s (%s)", on_date, brief.id)
         return brief
+
+    @staticmethod
+    def quiet_morning(snapshot: dict[str, Any]) -> bool:
+        """Nothing happened since yesterday — the weekly report's rule applies.
+
+        News is work completed, a decision waiting or taken, somebody out, an
+        agent run. The sprint's standing numbers are not news: a morning with
+        none of the above has nothing to say, and the push is withheld.
+        """
+        return not (
+            snapshot.get("completed_last_day")
+            or snapshot.get("decided_last_day")
+            or snapshot.get("pending_proposals", {}).get("counts")
+            or snapshot.get("time_off", {}).get("out_today")
+            or snapshot.get("ai_workforce", {}).get("runs_today")
+        )
 
     # ------------------------------------------------------------------
     # Telegram formatting (plain text — TelegramClient sends no parse_mode)

@@ -85,7 +85,11 @@ async def _generate_and_push() -> dict:
         brief = await BriefService(session).generate()
         await session.commit()
         brief_id = brief.id
+        quiet = bool((brief.content or {}).get("quiet"))
         texts = (BriefService.to_webex_markdown(brief), BriefService.to_telegram_text(brief))
+    if quiet:  # the weekly report's rule (quiet_week): if there is nothing to say, say nothing
+        logger.info("Morning brief %s withheld: nothing done, decided, pending or out", brief_id)
+        return {"brief_id": brief_id, "skipped": "quiet"}
     push = await push_text(*texts)
     return {"brief_id": brief_id, **push}
 
