@@ -262,7 +262,9 @@ class LiteLLMProvider(LLMProvider):
                 provider=self.name,
                 model=target_model,
             ) from e
-        except litellm.APIConnectionError as e:
+        except (litellm.APIConnectionError, litellm.exceptions.Timeout) as e:
+            # litellm's Timeout subclasses openai.APITimeoutError, NOT its
+            # APIConnectionError — without it here a timeout reads "Unexpected error".
             raise LLMConnectionError(
                 f"Connection error: {e}",
                 provider=self.name,
