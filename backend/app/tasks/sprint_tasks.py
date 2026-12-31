@@ -1,8 +1,9 @@
 """Celery tasks: sprint watchdogs — DM when the active sprint's forecast turns
-risky (issue #63); draft a scope-cut proposal when its scope creep crosses the
-threshold (issue #92)."""
+risky and draft its recovery cut (issues #63, #209); draft a scope-cut proposal
+when its scope creep crosses the threshold (issue #92)."""
 
 import asyncio
+from uuid import UUID
 
 from app.config import settings, team_today
 from app.integrations.notify import notify_members
@@ -18,7 +19,8 @@ _EPISODE_TTL = 30 * 24 * 3600
 
 
 async def check_sprint_risk() -> dict:
-    """DM members when the active sprint's forecast turns risky (once per risk episode)."""
+    """DM members when the active sprint's forecast turns risky (once per risk episode),
+    drafting a recovery cut first when the sprint has none yet."""
     if settings.sprint_risk_threshold <= 0:
         return {"skipped": "disabled"}
 
@@ -44,10 +46,28 @@ async def check_sprint_risk() -> dict:
                 return {"status": "at_risk", "alerted": False}  # already alerted
 
             days_left = (sprint.end_date - team_today()).days
+            # One automatic cut a sprint (the creep check may have drafted one —
+            # has_scope_cut is the marker), committed BEFORE the DM so a failed DM
+            # retries next tick without drafting twice. A median that fits the window
+            # has nothing to cut: the DM goes out alone.
+            service = SprintService(session)
+            proposal = None
+            if not await service.has_scope_cut(UUID(sprint.id)):  # the column is a str
+                try:
+                    proposal = await service.draft_recovery_cut(UUID(sprint.id), payload)
+                except ValueError:
+                    pass
+                else:
+                    await session.commit()
+            plan = (
+                f" — recovery cut #{proposal.id[:8]} drafted: /approve #{proposal.id[:8]} to defer"
+                if proposal
+                else ""
+            )
             text = (
                 f"⚠️ Sprint \"{sprint.name}\" at risk: {prob}% on-time · "
                 f"p50 {payload['p50_days']}d vs {days_left}d left"
-                " — /forecast for the numbers"
+                f"{plan} — /forecast for the numbers"
             )
             notified = await notify_members(session, text)
             await redis.set(key, "1", ex=_EPISODE_TTL)

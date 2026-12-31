@@ -3,6 +3,7 @@
 import json
 import logging
 from datetime import date, datetime, time, timedelta, timezone
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, func, select
@@ -639,6 +640,101 @@ class SprintService:
             ),
             confidence="high",
             created_by_agent="scope-watch",
+        )
+        self.db.add(proposal)
+        await self.db.flush()
+        await self.db.refresh(proposal)
+        return proposal
+
+    async def draft_recovery_cut(self, sprint_id: UUID, forecast: dict[str, Any]) -> Proposal:
+        """Draft a scope-cut proposal sized to the forecast: the sprint is at risk, so
+        the not-started items are listed lowest priority first until the median lands
+        inside the window. Deterministic, no LLM — the forecast's numbers are the
+        proposal. Returns a ``scope_cut`` proposal in ``pending_review``; the human
+        decides, and one automatic cut a sprint (``has_scope_cut`` is the marker).
+        """
+        sprint = await self.get_sprint(sprint_id)
+        if sprint.status != "active":
+            raise ValueError("Recovery cuts apply to the active sprint")
+        if await self._draft_for("scope_cut", sprint_id):
+            raise PendingScopeCutError(
+                f"A scope-cut proposal for {sprint.name} is already pending review."
+            )
+
+        remaining, p50 = int(forecast["remaining"]), int(forecast["p50_days"])
+        unit = forecast["unit"]
+        days_left = (sprint.end_date - team_today()).days
+        # ponytail: cuts to the median — an 85% recovery wants a second dial
+        over = round(remaining - remaining * days_left / p50, 1)
+        if over <= 0:
+            raise ValueError(f"the {p50}d median fits the {days_left}d left — nothing to cut")
+
+        rows = await self.db.execute(
+            select(Task).where(Task.sprint_id == sprint.id).order_by(Task.created_at.desc())
+        )
+        rank = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+        candidates = sorted(
+            (
+                t
+                for t in rows.scalars()
+                if t.status in ("backlog", "todo") and t.work_item_type not in CONTAINER_TYPES
+            ),
+            key=lambda t: rank.get(t.priority, 1),  # stable: newest first within a priority
+        )
+
+        def size(t: Task) -> int:
+            return (t.story_points or 0) if unit == "pts" else 1
+
+        defer, cut = [], 0
+        for t in candidates:
+            if cut >= over:
+                break
+            defer.append(t)
+            cut += size(t)
+        if not defer:
+            raise ValueError("no not-started item left to defer")
+
+        items = [
+            {
+                "item": f"#{t.external_id}" if t.external_id else f"#{t.id[:8]}",
+                "title": t.title,
+                "status": t.status,
+                "points": t.story_points or 0,
+            }
+            for t in candidates
+        ]
+        bullets = "\n".join(
+            f"- **{i['item']}** {i['title']} — {i['points']} pts, {i['status']} "
+            + ("→ defer" if k < len(defer) else "— keep")
+            for k, i in enumerate(items)
+        )
+        markdown = (
+            f"## Recovery plan for {sprint.name}\n\n"
+            f"The forecast puts the median {p50}d out for {remaining} {unit} with {days_left}d "
+            f"left — about {over:g} {unit} over. Defer the not-started items below, lowest "
+            f"priority first, to bring the median inside the window ({cut} {unit}).\n\n"
+            f"{bullets}\n"
+        )
+        proposal = Proposal(
+            type="scope_cut",
+            state="pending_review",
+            content={
+                "sprint_id": str(sprint_id),
+                "unit": unit,
+                "remaining": remaining,
+                "p50_days": p50,
+                "days_left": days_left,
+                "over": over,
+                "items": items,
+                "defer": [i["item"] for i in items[: len(defer)]],
+                "markdown": markdown,
+            },
+            reasoning=(
+                f"Median {p50}d vs {days_left}d left — {len(defer)} not-started item(s) "
+                f"({cut} {unit}) proposed to defer, lowest priority first."
+            ),
+            confidence="medium",
+            created_by_agent="risk-watch",
         )
         self.db.add(proposal)
         await self.db.flush()

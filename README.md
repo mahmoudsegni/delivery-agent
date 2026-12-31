@@ -2,8 +2,9 @@
 
 **An AI delivery manager for on-prem teams.** It reads your Azure DevOps / TFS
 backlog, drafts sprint plans, collects async standups over Telegram, watches
-for blockers and scope creep, and assesses release readiness — then hands every
-decision to a human for approval before touching anything.
+for blockers and scope creep, drafts a recovery cut when a sprint is slipping,
+and assesses release readiness — then hands every decision to a human for
+approval before touching anything.
 
 [![CI](https://github.com/mahmoudsegni/delivery-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/mahmoudsegni/delivery-agent/actions/workflows/ci.yml)
 [![License: All rights reserved](https://img.shields.io/badge/License-All_Rights_Reserved-red.svg)](LICENSE)
