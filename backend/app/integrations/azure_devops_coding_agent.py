@@ -60,6 +60,7 @@ class AzureDevOpsCodingAgent(CodingAgent):
         default_branch: str = "main",
         pipeline_id: str = "",
         timeout: float = 60.0,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         if not (org_url and project and repo_id):
             raise NoRepoConfiguredError(
@@ -71,13 +72,16 @@ class AzureDevOpsCodingAgent(CodingAgent):
         self.default_branch = default_branch
         self.pipeline_id = pipeline_id
         self.timeout = timeout
+        self._transport = transport  # tests inject httpx.MockTransport
         token = base64.b64encode(f":{pat}".encode()).decode()
         self._auth_header = f"Basic {token}"
 
     # ---- HTTP plumbing (mirrors TFSTaskProvider) ----
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
-            timeout=self.timeout, headers={"Authorization": self._auth_header}
+            timeout=self.timeout,
+            headers={"Authorization": self._auth_header},
+            transport=self._transport,
         )
 
     @staticmethod
