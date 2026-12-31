@@ -1,25 +1,25 @@
 """What happens in the real world when a human approves a proposal.
 
-Azure DevOps is read-only for this deployment (PUSH_ENABLED=false), so
-"executing" never writes to ADO. What it does:
+Executing writes to the tracker only when PUSH_ENABLED is on (the provider
+itself refuses writes otherwise). What it does:
 
 - blocker_detection: DMs each blocked item's owner over Telegram when linked,
   else Webex, with the item, the suggested action and a link — the escalation
   actually reaches a person.
-- sprint_planning: moves each planned item into the sprint on GitHub / Jira /
-  Linear (milestone, fix version, cycle) when PUSH_ENABLED is on; whatever did
-  not move — and everything, on ADO / the demo / with push off — stays on the
-  ready-to-apply checklist so applying the plan is a click-through, not a
-  re-typing job.
+- sprint_planning: moves each planned item into the sprint on GitHub / GitLab /
+  Jira / Linear / Azure DevOps (milestone, fix version, cycle, iteration) when
+  PUSH_ENABLED is on; whatever did not move — and everything, on the demo / with
+  push off — stays on the ready-to-apply checklist so applying the plan is a
+  click-through, not a re-typing job.
 - retro_digest: saves the approved markdown to Sprint.retrospective_notes
   (the caller's commit makes it durable — nothing is committed here).
 - release_notes: saves the approved markdown to Sprint.release_notes — the same
   helper and the same caller-commits rule as retro_digest.
 - acceptance_drafts: writes the approved description + acceptance criteria to
-  each drafted item (local row, then GitHub / Jira / Linear when PUSH_ENABLED is
-  on); an item described since the draft is skipped.
-- scope_cut: takes the deferred items out of the sprint on GitHub / Jira /
-  Linear the same way; the move-out checklist keeps the rest.
+  each drafted item (local row, then the tracker when PUSH_ENABLED is on); an
+  item described since the draft is skipped.
+- scope_cut: takes the deferred items out of the sprint on the tracker the
+  same way; the move-out checklist keeps the rest.
 - standup: posts the approved digest to the team's brief rooms over every
   configured transport (``brief_tasks.push_text``) — "digests land in the team
   channel" is this branch.
@@ -146,8 +146,8 @@ async def _notify_blocker_owners(
 
 
 # Providers whose items take a sprint move or a drafted description from here.
-# Azure DevOps stays read-only (the checklist), so does every demo provider.
-_TRACKER_PROVIDERS = frozenset({"github", "jira", "linear", "gitlab"})
+# Every demo provider stays read-only (the checklist).
+_TRACKER_PROVIDERS = frozenset({"github", "jira", "linear", "gitlab", "tfs"})
 
 
 async def _move_on_tracker(
@@ -187,8 +187,9 @@ def _checklist_note(direction: str, sprint: str | None) -> str:
     """The note on a checklist that survived the tracker attempt (``_with_tracker_moves``)."""
     if settings.integration_provider not in _TRACKER_PROVIDERS:
         return (
-            f"Azure DevOps is read-only from here: move these items {direction} the sprint in ADO "
-            "(links included). The next sync will pick the change up."
+            f"The {settings.integration_provider} provider has no write side: move these items "
+            f"{direction} the sprint on the tracker by hand (links included). "
+            "The next sync will pick the change up."
         )
     target = f"{sprint!r} " if sprint else "the sprint "
     why = "Tracker push is off (PUSH_ENABLED=false): " if not settings.push_enabled else ""
@@ -315,10 +316,10 @@ async def _write_acceptance_drafts(
 ) -> dict[str, Any]:
     """Write an approved backlog draft's description + criteria to its items.
 
-    The local rows first; then, on GitHub / Jira / Linear with PUSH_ENABLED on,
-    the tracker's items too (the body carries the criteria section the way
-    ``create_task`` writes it). An item described since the draft is skipped,
-    never overwritten; one bad item does not stop the rest.
+    The local rows first; then, with PUSH_ENABLED on, the tracker's items too
+    (the body carries the criteria section the way ``create_task`` writes it).
+    An item described since the draft is skipped, never overwritten; one bad
+    item does not stop the rest.
     """
     result: dict[str, Any] = {
         "action": "write_acceptance_drafts", "written": [], "skipped": [], "failed": [],
@@ -357,8 +358,7 @@ async def _write_acceptance_drafts(
             result["failed"].append(f"{d['item']}: {exc}")
     if provider is None:
         why = (
-            "Azure DevOps is read-only from here" if settings.integration_provider == "tfs"
-            else "PUSH_ENABLED is off" if settings.integration_provider in _TRACKER_PROVIDERS
+            "PUSH_ENABLED is off" if settings.integration_provider in _TRACKER_PROVIDERS
             else f"the {settings.integration_provider} provider has no write side"
         )
         result["note"] = (
@@ -394,7 +394,7 @@ async def apply_decision(
                 **(proposal.execution_result or {}), "approval_reason": reason,
             }
         # Approval does something: notify blocker owners / move the plan's items on the
-        # tracker (or leave the ADO checklist) / save the retro or release notes / post
+        # tracker (or leave the checklist) / save the retro or release notes / post
         # the standup digest / write the backlog drafts.
         await execute(proposal, reviewer, db)
     else:

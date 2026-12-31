@@ -172,7 +172,7 @@ contract; `factory.py` picks the implementation from `INTEGRATION_PROVIDER`):
 |---|---|---|
 | `mock` | ✅ built | Demo data, zero config |
 | `dump` | ✅ built | Offline replay of a TFS capture — same mapping, no network |
-| `tfs` | ✅ built | Azure DevOps Server / TFS, on-prem auth, area & iteration paths |
+| `tfs` | ✅ read + write | Azure DevOps Server / TFS, on-prem auth, area & iteration paths; writes = json-patch work-item POST/PATCH, iteration by leaf name (PUSH_ENABLED) |
 | `github` | ✅ built | GitHub Issues; board columns via `board:*` labels, sprints = milestones |
 | `jira` | ✅ read + write | REST v3, status categories + review override, fixVersion = sprint; writes = fields PUT + transitions (PUSH_ENABLED), 410 → POST /search/jql |
 | `linear` | ✅ read + write | GraphQL API, state types + review override, cycle = sprint, estimate = story points; writes = issueCreate/issueUpdate via resolved team + workflow state (PUSH_ENABLED) |

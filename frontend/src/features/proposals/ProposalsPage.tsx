@@ -551,7 +551,7 @@ function ExecutionResult({ result }: { result?: ExecutionOutcome | null }) {
             <strong>
               {result.action === 'apply_in_tracker'
                 ? 'Still to move by hand:'
-                : `Apply in Azure DevOps${result.targetSprint ? ` → ${result.targetSprint}` : ''}:`}
+                : `Apply on the tracker${result.targetSprint ? ` → ${result.targetSprint}` : ''}:`}
             </strong>
             <ul style={{ margin: '4px 0 0 18px' }}>
               {(result.items || []).map((it, i: number) => (

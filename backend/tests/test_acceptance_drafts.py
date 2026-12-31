@@ -280,7 +280,7 @@ async def test_push_off_writes_locally_with_an_honest_note(monkeypatch, github):
     assert p.execution_result["note"].startswith("Written locally only — PUSH_ENABLED is off.")
     for provider, why in (
         ("mock", "the mock provider has no write side"),
-        ("tfs", "Azure DevOps is read-only"),
+        ("tfs", "PUSH_ENABLED is off"),  # a tracker provider since its iteration write
         ("gitlab", "PUSH_ENABLED is off"),  # a tracker provider since its write side
     ):
         monkeypatch.setattr(settings, "integration_provider", provider)
@@ -350,6 +350,25 @@ def test_linear_carries_the_criteria_in_the_description():
     p = FakeLinear([{"issues": {"nodes": [node()]}}])
     asyncio.run(p.update_task("ENG-42", ExternalTaskUpdate(acceptance_criteria="- a")))  # criteria alone
     assert len(p.queries) == 1  # the read only; nothing sent
+
+
+def test_tfs_carries_the_criteria_only_for_types_that_define_the_field():
+    """The acceptance gate keys on the configured TFS_WORK_ITEM_TYPE, as every update does."""
+    from test_tracker_moves import WORK_ITEM, tfs
+
+    p, calls = tfs((200, WORK_ITEM), work_item_type="Bug")
+    asyncio.run(
+        p.update_task("4120", ExternalTaskUpdate(description="D", acceptance_criteria="- a"))
+    )
+    assert [(op["path"], op["value"]) for op in calls[0][2]] == [
+        ("/fields/System.Description", "D"),
+        ("/fields/Microsoft.VSTS.Common.AcceptanceCriteria", "- a"),
+    ]
+    p, calls = tfs((200, WORK_ITEM), work_item_type="Task")  # Task defines no such field
+    asyncio.run(
+        p.update_task("4120", ExternalTaskUpdate(description="D", acceptance_criteria="- a"))
+    )
+    assert [op["path"] for op in calls[0][2]] == ["/fields/System.Description"]
 
 
 # --- the route ---------------------------------------------------------------------

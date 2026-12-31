@@ -205,6 +205,7 @@ class TFSTaskProvider(TaskProvider):
         area_path: str = "",
         max_items: int = 0,
         sync_types: tuple[str, ...] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.org_url = org_url.rstrip("/")
         self.project = project
@@ -214,6 +215,7 @@ class TFSTaskProvider(TaskProvider):
         self.api_version = api_version
         self.area_path = area_path.strip()
         self.max_items = max_items
+        self._transport = transport  # tests inject httpx.MockTransport
         self.sync_types = (
             DEFAULT_SYNC_TYPES if sync_types is None else tuple(sync_types)
         )
@@ -235,6 +237,7 @@ class TFSTaskProvider(TaskProvider):
         return httpx.AsyncClient(
             timeout=self.timeout,
             headers={"Authorization": self._auth_header},
+            transport=self._transport,
         )
 
     @staticmethod
@@ -335,8 +338,17 @@ class TFSTaskProvider(TaskProvider):
             hold_reason=_plain_text(fields.get(F_WHY_ON_HOLD)),
         )
 
-    def _patch_ops(self, data: ExternalTaskCreate | ExternalTaskUpdate) -> list[dict]:
-        """Build a JSON-Patch document for create/update (op 'add' upserts)."""
+    def _patch_ops(
+        self,
+        data: ExternalTaskCreate | ExternalTaskUpdate,
+        iteration_path: str | None = None,
+    ) -> list[dict]:
+        """Build a JSON-Patch document for create/update (op 'add' upserts).
+
+        ``iteration_path`` is the full ``System.IterationPath`` a sprint move
+        resolves to first (``_iteration_path``): ``sprint_name`` is a leaf name
+        and the server wants ``Project\\Sprint 24``.
+        """
         ops: list[dict] = []
 
         def add(path: str, value: object) -> None:
@@ -359,7 +371,26 @@ class TFSTaskProvider(TaskProvider):
             add(f"/fields/{F_ASSIGNED}", data.assignee_name)
         if data.story_points is not None:
             add(f"/fields/{F_POINTS}", data.story_points)
+        if iteration_path is not None:
+            add(f"/fields/{F_ITERATION}", iteration_path)
         return ops
+
+    async def _iteration_path(self, changes: ExternalTaskUpdate) -> str | None:
+        """Resolve a sprint move to the full iteration path before any write.
+
+        ``clear_sprint`` lands on the project's root iteration (ADO has no
+        "no iteration" — the root is it, and the sync reads no sprint there).
+        ``sprint_name`` is matched on the leaf name, the key the sync gives
+        local sprints; a name no leaf carries raises before anything is sent.
+        """
+        if changes.clear_sprint:
+            return self.project
+        if changes.sprint_name is not None:
+            for sprint in await self.list_sprints():
+                if sprint.name == changes.sprint_name:
+                    return sprint.path
+            raise ValueError(f"no iteration named {changes.sprint_name!r} under {self.project}")
+        return None
 
     # ------------------------------------------------------------------
     # TaskProvider interface
@@ -518,6 +549,7 @@ class TFSTaskProvider(TaskProvider):
         self, external_id: str, changes: ExternalTaskUpdate
     ) -> ExternalTask:
         self._guard_write("update_task")
+        iteration = await self._iteration_path(changes)
         url = (
             f"{self.org_url}/_apis/wit/workitems/{external_id}"
             f"?api-version={self.api_version}"
@@ -527,7 +559,7 @@ class TFSTaskProvider(TaskProvider):
                 resp = await client.patch(
                     url,
                     headers={"Content-Type": "application/json-patch+json"},
-                    json=self._patch_ops(changes),
+                    json=self._patch_ops(changes, iteration),
                 )
             except httpx.TimeoutException as exc:
                 raise TaskProviderTimeoutError("update_task timed out") from exc

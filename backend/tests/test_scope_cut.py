@@ -169,7 +169,7 @@ def cut_proposal():
 async def test_approve_produces_move_out_checklist():
     p = cut_proposal()
     await execute(p, "mahmoud")
-    assert p.state == "approved"  # accepting the reduction is the act; ADO is read-only
+    assert p.state == "approved"  # accepting the reduction is the act; the demo has no write side
     assert p.execution_result["action"] == "apply_in_ado"
     assert p.execution_result["targetSprint"] == SPRINT_ID
     assert p.execution_result["items"] == [{"item": "#4120", "title": "Dynamic order templates"}]

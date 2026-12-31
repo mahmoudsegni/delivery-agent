@@ -1,10 +1,11 @@
 """Approving a sprint plan / scope cut moves the items on the tracker.
 
-Three provider branches (GitHub milestone, Linear cycle, Jira fix version) and
-the executor that calls them. Same philosophy as the other provider tests: no
-network, no fixtures — a fake transport replays canned responses in call order
-and records what was sent; the executor runs against a session that answers
-``Task.external_id`` lookups from a dict and a provider that records its calls.
+Four provider branches (GitHub milestone, Linear cycle, Jira fix version, the
+Azure DevOps iteration) and the executor that calls them. Same philosophy as
+the other provider tests: no network, no fixtures — a fake transport replays
+canned responses in call order and records what was sent; the executor runs
+against a session that answers ``Task.external_id`` lookups from a dict and a
+provider that records its calls.
 """
 import asyncio
 import json
@@ -17,7 +18,12 @@ from app.config import settings
 from app.integrations.github_task_provider import GitHubTaskProvider
 from app.integrations.jira_task_provider import JiraTaskProvider
 from app.integrations.linear_task_provider import LinearTaskProvider
-from app.integrations.task_provider import ExternalSprint, ExternalTaskUpdate
+from app.integrations.task_provider import (
+    ExternalSprint,
+    ExternalTaskUpdate,
+    ReadOnlyProviderError,
+)
+from app.integrations.tfs_task_provider import TFSTaskProvider
 from app.models.proposal import Proposal
 from app.services import proposal_executor
 from test_github_provider import issue as gh_issue
@@ -139,6 +145,94 @@ def test_jira_sets_the_fix_version_by_id_and_clears_with_empty_list():
     with pytest.raises(ValueError, match="no fix version named"):
         asyncio.run(p.update_task("NW-42", ExternalTaskUpdate(sprint_name="Sprint 24")))
     assert all(m != "PUT" for m, _, _ in p.calls)
+
+
+# --- Azure DevOps branch: the iteration path ---------------------------------------
+
+
+TFS = "https://dev.azure.com/northwind"
+TREE = {
+    "name": "Storefront",
+    "children": [
+        {"name": "Sprint 24", "attributes": {"startDate": "2026-08-03T00:00:00Z"}},
+        {"name": "Folder", "children": [{"name": "Sprint 25"}]},
+    ],
+}
+WORK_ITEM = {
+    "id": 4120,
+    "fields": {"System.Title": "Dynamic order templates", "System.State": "Approved"},
+}
+
+
+def tfs(*replies, work_item_type="Task"):
+    """A TFSTaskProvider on a recording transport; ``replies`` are queued (status, body)."""
+    calls, queued = [], list(replies)
+
+    def handler(request):
+        calls.append(
+            (
+                request.method,
+                str(request.url),
+                json.loads(request.content) if request.content else None,
+                request.headers.get("Content-Type"),
+            )
+        )
+        code, body = queued.pop(0) if queued else (200, {})
+        return httpx.Response(code, json=body)
+
+    provider = TFSTaskProvider(
+        TFS,
+        "Storefront",
+        "pat",
+        work_item_type=work_item_type,
+        transport=httpx.MockTransport(handler),
+    )
+    return provider, calls
+
+
+def test_tfs_sets_the_iteration_path_by_leaf_name_and_clears_to_the_project_root():
+    p, calls = tfs((200, TREE), (200, WORK_ITEM), (200, TREE), (200, WORK_ITEM))
+    asyncio.run(p.update_task("4120", ExternalTaskUpdate(sprint_name="Sprint 24")))
+    asyncio.run(p.update_task("4120", ExternalTaskUpdate(sprint_name="Sprint 25")))
+    assert [c[0] + " " + c[1].split("northwind/")[1] for c in calls] == [
+        "GET Storefront/_apis/wit/classificationnodes/iterations?$depth=5&api-version=7.1",
+        "PATCH _apis/wit/workitems/4120?api-version=7.1",
+    ] * 2
+    assert calls[1][2] == [
+        {"op": "add", "path": "/fields/System.IterationPath", "value": "Storefront\\Sprint 24"}
+    ]
+    assert (
+        calls[3][2][0]["value"] == "Storefront\\Folder\\Sprint 25"
+    )  # a nested leaf keeps its path
+    assert calls[1][3] == calls[3][3] == "application/json-patch+json"
+    assert calls[0][3] is None  # the lookup is a GET with no body
+    # A clear lands on the project's root iteration and needs no lookup.
+    p, calls = tfs((200, WORK_ITEM))
+    asyncio.run(p.update_task("4120", ExternalTaskUpdate(clear_sprint=True)))
+    assert [c[0] for c in calls] == ["PATCH"]
+    assert calls[0][2] == [
+        {"op": "add", "path": "/fields/System.IterationPath", "value": "Storefront"}
+    ]
+    # The other fields ride in front of the iteration, in _patch_ops' order.
+    p, calls = tfs((200, TREE), (200, WORK_ITEM))
+    asyncio.run(p.update_task("4120", ExternalTaskUpdate(description="D", sprint_name="Sprint 24")))
+    assert [(op["path"], op["value"]) for op in calls[1][2]] == [
+        ("/fields/System.Description", "D"),
+        ("/fields/System.IterationPath", "Storefront\\Sprint 24"),
+    ]
+
+
+def test_tfs_an_unknown_sprint_name_raises_before_anything_is_written():
+    p, calls = tfs((200, TREE))
+    with pytest.raises(ValueError, match="no iteration named 'Sprint 99' under Storefront"):
+        asyncio.run(p.update_task("4120", ExternalTaskUpdate(sprint_name="Sprint 99")))
+    assert [c[0] for c in calls] == ["GET"]
+    # Read-only refuses before even the lookup a sprint move would need.
+    calls.clear()
+    p.read_only = True
+    with pytest.raises(ReadOnlyProviderError, match="update_task blocked"):
+        asyncio.run(p.update_task("4120", ExternalTaskUpdate(sprint_name="Sprint 24")))
+    assert calls == []
 
 
 # --- executor --------------------------------------------------------------------
@@ -286,16 +380,25 @@ async def test_push_off_keeps_the_checklist_with_a_tracker_note(monkeypatch, git
     assert github.calls == []  # no lookup ran either
 
 
-async def test_demo_provider_keeps_the_ado_checklist(monkeypatch):
+async def test_demo_provider_keeps_the_checklist_naming_itself(monkeypatch):
     monkeypatch.setattr(settings, "integration_provider", "mock")
     monkeypatch.setattr(settings, "push_enabled", True)
-    monkeypatch.setattr(proposal_executor, "get_task_provider",
-                        lambda: pytest.fail("the mock provider must not be reached"))
+    monkeypatch.setattr(
+        proposal_executor,
+        "get_task_provider",
+        lambda: pytest.fail("the mock provider must not be reached"),
+    )
     p = cut_proposal()
-    await proposal_executor.execute(p, "mahmoud", FakeSession(sprint=SimpleNamespace(name="Sprint 24")))
+    await proposal_executor.execute(
+        p, "mahmoud", FakeSession(sprint=SimpleNamespace(name="Sprint 24"))
+    )
     assert p.state == "approved"
     assert p.execution_result["action"] == "apply_in_ado"
-    assert "move these items out of the sprint in ADO" in p.execution_result["note"]
+    # The checklist no longer blames ADO — every writable tracker moved out of it
+    assert p.execution_result["note"] == (
+        "The mock provider has no write side: move these items out of the sprint on the tracker "
+        "by hand (links included). The next sync will pick the change up."
+    )
 
 
 async def test_gitlab_takes_tracker_moves_too(monkeypatch, github):
@@ -306,3 +409,22 @@ async def test_gitlab_takes_tracker_moves_too(monkeypatch, github):
     assert p.state == "executed" and p.execution_result["moved"] == ["#42", "#43"]
     assert "on the tracker (gitlab)" in p.execution_result["note"]
     assert [c[0] for c in github.calls] == ["42", "43"]
+
+
+async def test_tfs_takes_tracker_moves_too(monkeypatch, github):
+    """Azure DevOps joined _TRACKER_PROVIDERS with its iteration write (issue #207)."""
+    monkeypatch.setattr(settings, "integration_provider", "tfs")
+    p = plan_proposal()
+    await proposal_executor.execute(p, "mahmoud", FakeSession(ids=["t1", "t2"]))
+    assert p.state == "executed" and p.execution_result["moved"] == ["#42", "#43"]
+    assert "on the tracker (tfs)" in p.execution_result["note"]
+    assert [c[0] for c in github.calls] == ["42", "43"]
+    # Push off on ADO now reads like the others: the checklist with the dial named.
+    monkeypatch.setattr(settings, "push_enabled", False)
+    p = cut_proposal()
+    await proposal_executor.execute(
+        p, "mahmoud", FakeSession(sprint=SimpleNamespace(name="Sprint 24"))
+    )
+    assert p.state == "approved"
+    assert p.execution_result["note"].startswith("Tracker push is off (PUSH_ENABLED=false)")
+    assert "Move these items out of 'Sprint 24' on tfs by hand" in p.execution_result["note"]
