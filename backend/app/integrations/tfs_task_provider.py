@@ -243,7 +243,10 @@ class TFSTaskProvider(TaskProvider):
     @staticmethod
     def _raise_for_status(resp: httpx.Response) -> None:
         if resp.status_code == 429:
-            retry_after = int(resp.headers.get("Retry-After", "60"))
+            try:  # Retry-After may be an HTTP date — Jira / Linear fall back too
+                retry_after = max(1, int(resp.headers.get("Retry-After") or 60))
+            except ValueError:
+                retry_after = 60
             raise RateLimitError("Azure DevOps rate limit exceeded", retry_after=retry_after)
         if resp.status_code >= 400:
             raise RuntimeError(
