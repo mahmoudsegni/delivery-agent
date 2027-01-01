@@ -238,10 +238,14 @@ def _decision_row(d: DecisionItem, now: datetime) -> str:
         hours = max(0, int((now - _utc(d.created_at)).total_seconds() // 3600))
         age = f" · {hours // 24}d" if hours >= 24 else f" · {hours}h"
     short = f" #{d.id[:8]}" if d.state == "pending_review" else ""
-    return (
-        f"{'⚠️ ' if d.escalated else ''}"
-        f"{_TYPE_LABEL.get(d.type, d.type.replace('_', ' '))} {d.summary[:160]}{age}{short}"
+    # The sprint-risk watchdog's forecast-sized cut (#209) is a scope_cut by type;
+    # the DM announcing it says "recovery cut", so the queue does too.
+    label = (
+        "Recovery cut"
+        if d.type == "scope_cut" and d.created_by_agent == "risk-watch"
+        else _TYPE_LABEL.get(d.type, d.type.replace("_", " "))
     )
+    return f"{'⚠️ ' if d.escalated else ''}{label} {d.summary[:160]}{age}{short}"
 
 
 def _render_decisions(items: list[DecisionItem], base_url: str, now: datetime) -> str:

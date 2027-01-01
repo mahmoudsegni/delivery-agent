@@ -6,6 +6,7 @@ import { Modal } from '../../ui/Modal';
 import { EmptyState } from '../../ui/EmptyState';
 import { apiFetch, mergeCodingRun, reviseCodingRun, updateProposal } from '../../lib/api';
 import { errMsg } from '../../lib/helpers';
+import { proposalTypeLabel } from '../../lib/proposalLabel';
 
 type Proposal = {
   id: string;
@@ -282,7 +283,7 @@ export function ProposalsPage() {
                   className={`proposal-row ${selectedProposal?.id === p.id ? 'selected' : ''}`}
                 >
                   <div className="proposal-row-top">
-                    <span className="proposal-type">{p.type.replace(/_/g, ' ')}</span>
+                    <span className="proposal-type">{proposalTypeLabel(p.type, p.created_by_agent)}</span>
                     <Badge tone={stateTone(p.state)}>{stateLabel(p.state)}</Badge>
                   </div>
                   <div className="proposal-meta">{formatDate(p.created_at)}</div>
@@ -299,7 +300,7 @@ export function ProposalsPage() {
                 <div className="proposal-detail-section">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
                     <div>
-                      <h2>{selectedProposal.type.replace(/_/g, ' ')}</h2>
+                      <h2>{proposalTypeLabel(selectedProposal.type, selectedProposal.created_by_agent)}</h2>
                       <div className="proposal-meta" style={{ marginTop: 8 }}>Created: {formatDate(selectedProposal.created_at)}</div>
                       {selectedProposal.created_by_agent && (
                         <div className="proposal-meta">Agent: {selectedProposal.created_by_agent}</div>

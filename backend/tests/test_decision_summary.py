@@ -1,5 +1,6 @@
-"""Pure tests for the decision queue's coding_pr sentence (issue #160) and the
-run / title joins the queue, the brief and the chat echo share (issue #166).
+"""Pure tests for the decision queue's coding_pr sentence (issue #160), the
+run / title joins the queue, the brief and the chat echo share (issue #166)
+and the recovery cut's row label (issue #211).
 
 No network, no DB: ``_summary`` runs on detached ``Proposal`` / ``AgentRun`` rows
 built by hand, and the cases through ``linked_runs`` / ``task_titles`` and the
@@ -150,3 +151,44 @@ def test_chat_row_keeps_the_verdict_on_a_long_title():
         created_at=_NOW,
     )
     assert _decision_row(item, _NOW) == f"PR {summary} · 0h #p1"
+
+
+# ---- the recovery cut's row label (issue: #209's cut) --------------------------------------
+
+
+def _cut_row(agent):
+    item = DecisionItem(
+        id="p1",
+        type="scope_cut",
+        state="pending_review",
+        scope="project",
+        escalated=False,
+        summary="Defer #4124 and #4122 to fit the forecast",
+        created_by_agent=agent,
+        created_at=_NOW,
+    )
+    return _decision_row(item, _NOW)
+
+
+def test_a_risk_watch_scope_cut_reads_as_a_recovery_cut_in_the_queue():
+    assert (
+        _cut_row("risk-watch") == "Recovery cut Defer #4124 and #4122 to fit the forecast · 0h #p1"
+    )
+    # The creep watchdog's own draft and a Sprint-page draft keep the type label.
+    assert _cut_row("scope-watch") == "Scope cut Defer #4124 and #4122 to fit the forecast · 0h #p1"
+    assert _cut_row(None) == "Scope cut Defer #4124 and #4122 to fit the forecast · 0h #p1"
+
+
+def test_decision_items_carries_the_drafting_agent_into_the_chat_row():
+    cut = Proposal(
+        id="c1",
+        type="scope_cut",
+        state="pending_review",
+        scope="project",
+        escalated=False,
+        created_by_agent="risk-watch",
+    )
+    cut.content = {"sprint_id": "s1", "defer": ["#4124"]}
+    items = asyncio.run(decision_items(_Sess([cut], [], [])))  # no task_id → no titles read
+    assert [i.created_by_agent for i in items] == ["risk-watch"]
+    assert _decision_row(items[0], _NOW).startswith("Recovery cut ")

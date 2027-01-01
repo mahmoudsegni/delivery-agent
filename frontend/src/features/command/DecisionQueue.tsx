@@ -7,6 +7,7 @@ import {
   useApproveProposal, useDecisions, useMergeCodingRun, useProposals, useRejectProposal,
 } from '../../hooks/useApi';
 import { proposalAging } from '../../lib/proposalAging';
+import { proposalTypeLabel } from '../../lib/proposalLabel';
 import { errMsg } from '../../lib/helpers';
 import type { DecisionItem } from '../../types';
 import { Badge, type Tone } from '../../ui/Badge';
@@ -79,8 +80,14 @@ const TYPE_META: Record<string, { label: string; approveHint: string; approveLab
 
 const DEFAULT_HINT = 'Approving records your sign-off; the team follows through.';
 
-const typeLabel = (t: string) =>
-  TYPE_META[t]?.label ?? t.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+// Labels by type — except the risk-watch's forecast-sized cut, which reads as the
+// recovery cut the DM called it; created_by_agent tells the two cuts apart.
+const typeLabel = (d: { type: string; created_by_agent?: string | null }) =>
+  proposalTypeLabel(
+    d.type,
+    d.created_by_agent,
+    TYPE_META[d.type]?.label ?? d.type.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()),
+  );
 
 function iconOf(d: DecisionItem) {
   if (d.type === 'coding_pr') return GitPullRequest;
@@ -162,10 +169,10 @@ export function DecisionQueue() {
           </span>
           <div className="pr-row-main">
             <div className={`pr-row-title ${expanded ? 'dq-title-full' : ''}`}>
-              {d.summary || typeLabel(d.type)}
+              {d.summary || typeLabel(d)}
             </div>
             <div className="pr-row-meta">
-              <span>{typeLabel(d.type)}</span>
+              <span>{typeLabel(d)}</span>
               {d.created_by_agent && <span>by {d.created_by_agent}</span>}
               {d.repository && <span className="pr-mono">{d.repository}</span>}
               <span>{relTime(d.created_at)}</span>
@@ -319,7 +326,7 @@ export function DecisionQueue() {
           }
         >
           <p className="form-modal-sub">
-            Provide a reason for declining “{declining.summary || typeLabel(declining.type)}”.
+            Provide a reason for declining “{declining.summary || typeLabel(declining)}”.
           </p>
           <textarea
             className="form-textarea"
