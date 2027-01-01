@@ -1,7 +1,8 @@
 """Pure tests for the Claude Code adapter (issue #205).
 
-No CLI, no git, no network: the module's own staticmethods run for real (diff
-counting, guardrails, repo resolution, preflight, the prompt);
+No CLI, no network, no real git (the last section runs the real ``_git``
+against a ``/bin/sh`` git stub on PATH): the module's own staticmethods run for
+real (diff counting, guardrails, repo resolution, preflight, the prompt);
 ``asyncio.create_subprocess_exec`` is replaced by a fake that hands back a proc
 whose stdout / stderr are ``asyncio.StreamReader``s fed by hand; the git /
 workspace / PR / LLM steps of ``run()`` / ``revise()`` are instance-level
@@ -12,6 +13,8 @@ import asyncio
 import base64
 import json
 import logging
+import os
+from pathlib import Path
 
 import pytest
 
@@ -684,3 +687,192 @@ async def test_ci_status_and_merge(tmp_path, monkeypatch):
 
     monkeypatch.setattr(a.ado, "complete_pr", still_open)
     assert await a.merge("42") == MergeResult(merged=False, commit_id=None)
+
+
+# ---- the REAL _git: argv + cwd through a git stub on PATH --------------------
+# The glue tests above replace ``_git`` itself, so nothing pinned what actually
+# reaches ``create_subprocess_exec("git", …)`` — the clone / checkout / add /
+# diff / commit / push argv and the cwd of each. Here only the Claude CLI and
+# the PR step are faked; ``_git`` runs a ``/bin/sh`` stub found on PATH.
+
+GIT_STUB = r"""#!/bin/sh
+# One line per call: cwd and argv, unit-separated.
+printf '%s' "$PWD" >> "$FAKE_GIT_LOG"
+for a in "$@"; do printf '\036%s' "$a" >> "$FAKE_GIT_LOG"; done
+printf '\n' >> "$FAKE_GIT_LOG"
+case " $* " in
+  *" $FAKE_GIT_FAIL "*)  # fail one subcommand on demand, with a long stderr tail
+    printf 'fatal: ' >&2
+    printf 'x%.0s' `seq 1 600` >&2  # 7 + 600 chars: the tail is exactly 500 x's
+    exit 128 ;;
+esac
+case "$1" in
+  clone) for a in "$@"; do last=$a; done; mkdir -p "$last" ;;  # the target dir must exist for the next cwd
+  diff)
+    case " $* " in
+      *" --name-only "*) printf 'app/a.py\0tests/test_a.py\0' ;;
+      *) printf 'diff --git a/app/a.py b/app/a.py\n+++ b/app/a.py\n+one\n+two\n' ;;
+    esac ;;
+esac
+exit 0
+"""
+FORCE = "--force"
+
+
+@pytest.fixture
+def git_stub(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "git"
+    script.write_text(GIT_STUB)
+    script.chmod(0o755)
+    log = tmp_path / "git.log"
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_GIT_LOG", str(log))
+    monkeypatch.delenv("FAKE_GIT_FAIL", raising=False)
+    return log
+
+
+def git_calls(log: Path) -> list[tuple[str, list[str]]]:
+    """(cwd, argv) per recorded call, in order."""
+    rows = []
+    for line in log.read_text().split("\n"):
+        if line:
+            cwd, *argv = line.split("\x1e")
+            rows.append((cwd, argv))
+    return rows
+
+
+class _StubClaude:
+    async def __call__(self, prompt, workspace):
+        return mod._ClaudeOutcome(summary="First line.\nsecond", cost=0.2, num_turns=2)
+
+
+class _StubPr:
+    async def __call__(self, repo_name, branch, spec, summary):
+        return "42", PR_URL
+
+
+def real_git(tmp_path, monkeypatch):
+    """run()/revise() with the REAL _git: preflight satisfied, Claude + PR faked."""
+    a = agent(tmp_path)
+    monkeypatch.setattr(mod.shutil, "which", lambda name: "/usr/bin/claude")
+    monkeypatch.setattr(mod.settings, "claude_code_oauth_token", "tok")
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    a._run_claude = _StubClaude()
+    a._open_pr = _StubPr()
+    return a
+
+
+def rel_calls(tmp_path, log: Path) -> list[tuple[str, list[str]]]:
+    return [(Path(cwd).relative_to(tmp_path).as_posix(), argv) for cwd, argv in git_calls(log)]
+
+
+async def test_git_stub_clone_runs_in_the_workspace_parent(tmp_path, git_stub):
+    a = agent(tmp_path)
+    workspace = Path(a.workspace_root) / "T-1"
+    await a._prepare_workspace(workspace, CLONE, "Repo", "main")
+    assert git_calls(git_stub) == [
+        (
+            str(tmp_path / "ws"),
+            ["clone", "--branch", "main", "--single-branch", CLONE, str(workspace)],
+        )
+    ]
+    assert workspace.is_dir()  # the stub's clone created it, as a real clone would
+
+
+async def test_git_stub_stage_and_diff_runs_add_then_two_diffs(tmp_path, git_stub):
+    a = agent(tmp_path)
+    workspace = tmp_path / "ws" / "T-1"
+    workspace.mkdir(parents=True)
+    diff, lines, paths = await a._stage_and_diff(workspace)
+    assert git_calls(git_stub) == [
+        (str(workspace), ["add", "-A"]),
+        (str(workspace), ["diff", "--cached"]),
+        (str(workspace), ["diff", "--cached", "--name-only", "-z"]),
+    ]
+    assert (lines, paths) == (2, ["app/a.py", "tests/test_a.py"])
+    assert diff.startswith("diff --git a/app/a.py b/app/a.py\n+++ b/app/a.py\n+one\n")
+
+
+async def test_git_stub_commit_carries_the_agent_identity(tmp_path, git_stub):
+    a = agent(tmp_path)
+    workspace = tmp_path / "ws" / "T-1"
+    workspace.mkdir(parents=True)
+    await a._commit(workspace, "Add a health endpoint")
+    assert git_calls(git_stub) == [
+        (
+            str(workspace),
+            [
+                "-c",
+                "user.name=Delivery Coding Agent",
+                "-c",
+                "user.email=agent@delivery.local",
+                "commit",
+                "-m",
+                "Add a health endpoint",
+            ],
+        )
+    ]
+
+
+async def test_run_through_the_real_git_pushes_the_branch_with_the_force_flag(
+    tmp_path, git_stub, monkeypatch
+):
+    a = real_git(tmp_path, monkeypatch)
+    out = await a.run(spec(), "agent/T-1")
+    ws = tmp_path / "ws"
+    assert rel_calls(tmp_path, git_stub) == [
+        ("ws", ["clone", "--branch", "main", "--single-branch", CLONE, str(ws / "T-1")]),
+        ("ws/T-1", ["checkout", "-b", "agent/T-1"]),
+        ("ws/T-1", ["add", "-A"]),
+        ("ws/T-1", ["diff", "--cached"]),
+        ("ws/T-1", ["diff", "--cached", "--name-only", "-z"]),
+        (
+            "ws/T-1",
+            [
+                "-c",
+                "user.name=Delivery Coding Agent",
+                "-c",
+                "user.email=agent@delivery.local",
+                "commit",
+                "-m",
+                "First line.",
+            ],
+        ),
+        ("ws/T-1", ["push", FORCE, "origin", "agent/T-1"]),
+    ]
+    assert (out.diff_lines, out.pr_id, out.branch_name) == (2, "42", "agent/T-1")
+    assert not (ws / "T-1").exists()  # keep_workspace is off
+
+
+async def test_revise_through_the_real_git_clones_the_branch_and_pushes_plain(
+    tmp_path, git_stub, monkeypatch
+):
+    a = real_git(tmp_path, monkeypatch)
+    prev = AgentRunResult(branch_name="agent/T-1", pr_id="42", pr_url=PR_URL)
+    out = await a.revise(spec(), prev, "the test was missing")
+    ws = tmp_path / "ws"
+    calls = rel_calls(tmp_path, git_stub)
+    assert calls[0] == (
+        "ws",
+        ["clone", "--branch", "agent/T-1", "--single-branch", CLONE, str(ws / "T-1")],
+    )
+    assert all(cwd == "ws/T-1" for cwd, _ in calls[1:])
+    assert [argv[0] for _, argv in calls[1:]] == ["add", "diff", "diff", "-c", "push"]
+    assert calls[-1] == ("ws/T-1", ["push", "origin", "agent/T-1"])  # plain: the PR's history stays
+    assert not any("checkout" in argv for _, argv in calls)
+    assert (out.pr_id, out.pr_url, out.summary) == ("42", PR_URL, "Revised: First line.\nsecond")
+
+
+async def test_git_failure_names_the_first_three_args_and_keeps_the_stderr_tail(
+    tmp_path, git_stub, monkeypatch
+):
+    monkeypatch.setenv("FAKE_GIT_FAIL", "push")
+    a = real_git(tmp_path, monkeypatch)
+    with pytest.raises(CodingAgentError) as exc:
+        await a.run(spec(), "agent/T-1")
+    assert (
+        str(exc.value) == "git push " + FORCE + " origin failed: " + "x" * 500
+    )  # the LAST 500 chars
+    assert len(git_calls(git_stub)) == 7  # the failing push is the last of the seven calls
