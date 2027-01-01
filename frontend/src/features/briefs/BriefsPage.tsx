@@ -6,6 +6,7 @@ import { useBriefs, useGenerateBrief } from '../../hooks/useApi';
 import { apiFetch } from '../../lib/api';
 import { errMsg } from '../../lib/helpers';
 import type { Brief } from '../../types';
+import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
 import { Markdown } from '../../ui/Markdown';
@@ -51,7 +52,10 @@ function BriefReader({ brief }: { brief: Brief }) {
           <span className="report-icon"><Newspaper size={28} strokeWidth={2} /></span>
           <div>
             <h3>{brief.headline}</h3>
-            <span className="report-id">{briefDate(brief.brief_date)}</span>
+            <span className="report-id">{briefDate(brief.brief_date)}</span>{' '}
+            {content.quiet && (
+              <Badge tone="neutral" className="report-id">Withheld — quiet morning</Badge>
+            )}
           </div>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>

@@ -2,6 +2,7 @@ import {
   useCallback, useEffect, useMemo, useRef, useState, type ReactNode,
 } from 'react';
 import { useCodingRuns, useLatestBrief, useTasks } from '../hooks/useApi';
+import { briefPoll } from '../lib/briefPoll';
 import { isActive } from '../features/coding/runStatus';
 import type { AgentRun } from '../types';
 import { AgentActivityContext, type AgentEvent, type Toast } from './AgentActivityContext';
@@ -40,7 +41,8 @@ function classify(run: AgentRun, prev: string | undefined, taskTitle: string): O
 /** Watches the shared coding-runs poll and turns status transitions into
  *  session events (bell history), toasts, and live counts. Costs no extra
  *  network — it rides the existing 4s ['coding-runs'] query. Also watches the
- *  60s latest-brief poll and announces freshly generated morning briefs. */
+ *  60s latest-brief poll and announces freshly generated morning briefs —
+ *  except the ones the beat withheld from chat as quiet (`briefPoll`, #202). */
 export function AgentActivityProvider({
   onOpenPrs,
   onOpenBriefs,
@@ -108,17 +110,13 @@ export function AgentActivityProvider({
   }, [runs, taskTitle, emit]);
 
   useEffect(() => {
-    if (latestBrief === undefined) return; // no successful poll yet
-    if (lastBriefIdRef.current === undefined) {
-      // First poll seeds without firing — the brief that already existed
-      // when the app loaded never toasts.
-      lastBriefIdRef.current = latestBrief?.id ?? null;
-      return;
-    }
-    if (!latestBrief || latestBrief.id === lastBriefIdRef.current) return;
+    const action = briefPoll(lastBriefIdRef.current, latestBrief);
+    if (action === 'wait' || action === 'same') return;
     // Updated synchronously (before emit) so a StrictMode double-effect
-    // can't announce the same brief twice.
-    lastBriefIdRef.current = latestBrief.id;
+    // can't announce the same brief twice. A quiet brief advances it too:
+    // withheld from chat (#202) means withheld from the bell, for good.
+    lastBriefIdRef.current = latestBrief?.id ?? null;
+    if (action !== 'announce' || !latestBrief) return; // the second test narrows the type
     emit([{
       id: ++seqRef.current,
       kind: 'brief',

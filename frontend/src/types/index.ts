@@ -533,6 +533,9 @@ export interface BriefContent {
   out?: string[];
   numbers?: Record<string, string | number>;
   narrative?: string;
+  /** Written by the beat, not the LLM: true when nothing happened, so the chat
+   *  push was withheld (#202) — the browser stays quiet too, the Briefs page says so. */
+  quiet?: boolean;
 }
 
 export interface Brief {
