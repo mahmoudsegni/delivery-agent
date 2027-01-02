@@ -24,6 +24,9 @@ ORG = "https://dev.azure.com/acme"
 REPOS = f"{ORG}/acme/_apis/git/repositories"
 AUTH = "Basic " + base64.b64encode(b":pat").decode()
 WEB = "https://dev.azure.com/acme/acme/_build?buildId=7"
+NO_BRANCH = (200, {"value": []})  # the feature branch does not exist yet
+BASE_REF = (200, {"value": [{"objectId": "base", "name": "refs/heads/main"}]})
+C1_REF = (200, {"value": [{"objectId": "c1", "name": "refs/heads/agent/T-1"}]})
 
 
 def spec(**kw):
@@ -97,12 +100,12 @@ def test_construction_requires_org_project_and_repo_and_strips_the_slash():
 
 
 async def test_every_call_carries_the_pat_as_basic_auth_and_the_timeout():
-    a, calls = mount(reply=[(200, {"value": [{"objectId": "abc"}]})], timeout=5.0)
+    a, calls = mount(reply=[NO_BRANCH, BASE_REF, (201, {})], timeout=5.0)
     async with a._client() as client:
-        assert await a._base_object_id(client) == "abc"
-    assert calls[0]["auth"] == AUTH
-    assert calls[0]["read_timeout"] == 5.0
-    assert calls[0]["url"] == f"{REPOS}/Repo/refs?filter=heads/main&api-version=7.1"
+        await a._push_branch(client, "b", _Changeset(commit_message=""))
+    assert [c["auth"] for c in calls] == [AUTH] * 3
+    assert [c["read_timeout"] for c in calls] == [5.0] * 3
+    assert calls[0]["url"] == f"{REPOS}/Repo/refs?filter=heads/b&api-version=7.1"
 
 
 def test_raise_for_status_maps_4xx_to_a_coding_agent_error_truncated_to_500():
@@ -141,33 +144,35 @@ def test_render_diff_counts_added_lines_and_names_each_file():
 # --- Azure Repos plumbing ---------------------------------------------------------------
 
 
-async def test_base_object_id_reads_the_default_branch_ref_and_fails_when_absent():
-    a, calls = mount(reply=[(200, {"value": [{"objectId": "abc", "name": "refs/heads/main"}]})])
-    async with a._client() as client:
-        assert await a._base_object_id(client) == "abc"
-    assert calls[0]["url"] == f"{REPOS}/Repo/refs?filter=heads/main&api-version=7.1"
-    a, _ = mount(reply=[(200, {"value": []})], default_branch="develop")
+async def test_push_branch_without_a_default_branch_raises_before_any_push():
+    a, calls = mount(reply=[NO_BRANCH, NO_BRANCH], default_branch="develop")
     async with a._client() as client:
         with pytest.raises(CodingAgentError, match="Default branch 'develop' not found"):
-            await a._base_object_id(client)
-    a, calls = mount(reply=[(403, {"message": "nope"})])
+            await a._push_branch(client, "b", _Changeset(commit_message=""))
+    assert [c["url"] for c in calls] == [
+        f"{REPOS}/Repo/refs?filter=heads/b&api-version=7.1",
+        f"{REPOS}/Repo/refs?filter=heads/develop&api-version=7.1",
+    ]
+    a, calls = mount(reply=[NO_BRANCH, (403, {"message": "nope"})])
     async with a._client() as client:
         with pytest.raises(CodingAgentError, match="403"):
-            await a._base_object_id(client, repo_id="Other")
-    assert calls[0]["url"] == f"{REPOS}/Other/refs?filter=heads/main&api-version=7.1"
+            await a._push_branch(client, "b", _Changeset(commit_message=""), repo_id="Other")
+    assert all("/Other/" in c["url"] for c in calls)
 
 
 async def test_push_branch_posts_one_commit_off_the_base_ref_with_leading_slashes_added():
-    a, calls = mount(reply=[(200, {"value": [{"objectId": "base"}]}), (201, {"commits": []})])
+    a, calls = mount(reply=[NO_BRANCH, BASE_REF, (201, {"commits": []})])
     cs = changeset(
         ("app/a.py", "one\ntwo\n"),
         ("/docs/b.md", "three", {"change_type": "add"}),
     )
     async with a._client() as client:
         await a._push_branch(client, "agent/T-1", cs)
-    assert [c["method"] for c in calls] == ["GET", "POST"]
-    assert calls[1]["url"] == f"{REPOS}/Repo/pushes?api-version=7.1"
-    assert calls[1]["json"] == {
+    assert [c["method"] for c in calls] == ["GET", "GET", "POST"]
+    assert calls[0]["url"] == f"{REPOS}/Repo/refs?filter=heads/agent/T-1&api-version=7.1"
+    assert calls[1]["url"] == f"{REPOS}/Repo/refs?filter=heads/main&api-version=7.1"
+    assert calls[2]["url"] == f"{REPOS}/Repo/pushes?api-version=7.1"
+    assert calls[2]["json"] == {
         "refUpdates": [{"name": "refs/heads/agent/T-1", "oldObjectId": "base"}],
         "commits": [
             {
@@ -187,11 +192,21 @@ async def test_push_branch_posts_one_commit_off_the_base_ref_with_leading_slashe
             }
         ],
     }
-    a, calls = mount(reply=[(200, {"value": [{"objectId": "base"}]}), (201, {})])
+    a, calls = mount(reply=[NO_BRANCH, BASE_REF, (201, {})])
     async with a._client() as client:
         await a._push_branch(client, "b", _Changeset(commit_message=""), repo_id="Other")
-    assert calls[1]["url"] == f"{REPOS}/Other/pushes?api-version=7.1"
-    assert calls[1]["json"]["commits"][0]["comment"] == "agent change"
+    assert all("/Other/" in c["url"] for c in calls)
+    assert calls[2]["json"]["commits"][0]["comment"] == "agent change"
+
+
+async def test_push_branch_to_an_existing_branch_reads_its_own_ref_and_skips_the_default():
+    a, calls = mount(reply=[C1_REF, (201, {})])
+    async with a._client() as client:
+        await a._push_branch(client, "agent/T-1", changeset(("app/a.py", "one")))
+    assert [c["method"] for c in calls] == ["GET", "POST"]
+    assert calls[0]["url"] == f"{REPOS}/Repo/refs?filter=heads/agent/T-1&api-version=7.1"
+    assert calls[1]["json"]["refUpdates"] == [{"name": "refs/heads/agent/T-1", "oldObjectId": "c1"}]
+    assert calls[1]["json"]["commits"][0]["changes"][0]["item"] == {"path": "/app/a.py"}
 
 
 async def test_open_pr_posts_refs_and_a_clamped_title_and_returns_id_and_web_url():
@@ -201,6 +216,7 @@ async def test_open_pr_posts_refs_and_a_clamped_title_and_returns_id_and_web_url
             client, "agent/T-1", AgentSpec(task_id="T-1", summary="T" * 250)
         )
     assert (pr_id, pr_url) == ("42", f"{ORG}/acme/_git/Repo/pullrequest/42")
+    assert len(calls) == 1  # no lookup when the create succeeded
     assert calls[0]["method"] == "POST"
     assert calls[0]["url"] == f"{REPOS}/Repo/pullrequests?api-version=7.1"
     assert calls[0]["json"] == {
@@ -214,6 +230,33 @@ async def test_open_pr_posts_refs_and_a_clamped_title_and_returns_id_and_web_url
         _, pr_url = await a._open_pr(client, "b", spec(), repo_id="Other")
     assert calls[0]["url"] == f"{REPOS}/Other/pullrequests?api-version=7.1"
     assert pr_url == f"{ORG}/acme/_git/Other/pullrequest/7"
+
+
+async def test_open_pr_on_a_failed_create_reuses_the_active_pr_through_the_shared_transport():
+    a, calls = mount(
+        reply=[
+            (409, {"message": "TF401180: an active pull request already exists"}),
+            (200, {"value": [{"pullRequestId": 42}]}),
+        ]
+    )
+    async with a._client() as client:
+        out = await a._open_pr(client, "agent/T-1", spec())
+    assert out == ("42", f"{ORG}/acme/_git/Repo/pullrequest/42")
+    assert [c["method"] for c in calls] == ["POST", "GET"]
+    assert calls[1]["url"] == (
+        f"{REPOS}/Repo/pullrequests?searchCriteria.sourceRefName=refs/heads/agent/T-1"
+        "&searchCriteria.status=active&api-version=7.1"
+    )
+    assert calls[1]["auth"] == AUTH
+    assert calls[1]["read_timeout"] == 60.0
+
+
+async def test_open_pr_re_raises_the_create_error_when_no_active_pr_exists():
+    a, calls = mount(reply=[(409, {"message": "nope"}), (200, {"value": []})])
+    async with a._client() as client:
+        with pytest.raises(CodingAgentError, match="409"):
+            await a._open_pr(client, "agent/T-1", spec())
+    assert [c["method"] for c in calls] == ["POST", "GET"]
 
 
 # --- the LLM call --------------------------------------------------------------------------
@@ -242,7 +285,8 @@ async def test_generate_changeset_sends_the_spec_and_appends_the_review_only_on_
 # --- run / revise ----------------------------------------------------------------------
 
 RUN_REPLIES = [
-    (200, {"value": [{"objectId": "base"}]}),
+    NO_BRANCH,
+    BASE_REF,
     (201, {"commits": []}),
     (201, {"pullRequestId": 42}),
 ]
@@ -254,10 +298,11 @@ async def test_run_pushes_then_opens_the_pr_and_reports_the_changeset():
     out = await a.run(spec(), "agent/T-1")
     assert [c["method"] + " " + c["url"].split("Repo/")[1].split("?")[0] for c in calls] == [
         "GET refs",
+        "GET refs",
         "POST pushes",
         "POST pullrequests",
     ]
-    assert calls[1]["json"]["refUpdates"][0]["name"] == "refs/heads/agent/T-1"
+    assert calls[2]["json"]["refUpdates"][0]["name"] == "refs/heads/agent/T-1"
     assert out == AgentRunResult(
         branch_name="agent/T-1",
         diff="diff --git a/app/a.py b/app/a.py\n+++ b/app/a.py\n+one\n+two",
@@ -286,14 +331,35 @@ async def test_run_targets_the_repo_argument_when_given():
     assert all("/Other/" in c["url"] for c in calls)
 
 
+async def test_run_on_an_existing_branch_pushes_onto_its_commit_and_reuses_the_active_pr():
+    a, calls = mount(
+        reply=[
+            C1_REF,
+            (201, {"commits": []}),
+            (409, {"message": "TF401180: an active pull request already exists"}),
+            (200, {"value": [{"pullRequestId": 42}]}),
+        ]
+    )
+    llm(a, changeset(("app/a.py", "one")))
+    out = await a.run(spec(), "agent/T-1")
+    assert [c["method"] + " " + c["url"].split("Repo/")[1].split("?")[0] for c in calls] == [
+        "GET refs",
+        "POST pushes",
+        "POST pullrequests",
+        "GET pullrequests",
+    ]
+    assert calls[1]["json"]["refUpdates"][0]["oldObjectId"] == "c1"
+    assert (out.pr_id, out.pr_url) == ("42", f"{ORG}/acme/_git/Repo/pullrequest/42")
+
+
 async def test_revise_pushes_to_the_previous_branch_and_keeps_the_pr():
-    a, calls = mount(reply=RUN_REPLIES[:2])
+    a, calls = mount(reply=RUN_REPLIES[:3])
     seen = llm(a, changeset(("app/a.py", "fixed\n")))
     prev = AgentRunResult(branch_name="agent/T-1", pr_id="42", pr_url="u")
     out = await a.revise(spec(), prev, "the test was missing", repo="Other")
-    assert [c["method"] for c in calls] == ["GET", "POST"]
+    assert [c["method"] for c in calls] == ["GET", "GET", "POST"]
     assert all("/Other/" in c["url"] for c in calls)
-    assert calls[1]["json"]["refUpdates"][0]["name"] == "refs/heads/agent/T-1"
+    assert calls[2]["json"]["refUpdates"][0]["name"] == "refs/heads/agent/T-1"
     assert seen[0]["messages"][1]["content"].count("review feedback") == 1
     assert out == AgentRunResult(
         branch_name="agent/T-1",
@@ -304,6 +370,17 @@ async def test_revise_pushes_to_the_previous_branch_and_keeps_the_pr():
         cost=0.5,
         summary="Revised: Add health",
     )
+
+
+async def test_revise_onto_a_pushed_branch_names_its_current_commit():
+    a, calls = mount(reply=[C1_REF, (201, {})])
+    llm(a, changeset(("app/a.py", "fixed")))
+    prev = AgentRunResult(branch_name="agent/T-1", pr_id="42", pr_url="u")
+    out = await a.revise(spec(), prev, "the test was missing")
+    assert [c["method"] for c in calls] == ["GET", "POST"]
+    assert calls[0]["url"] == f"{REPOS}/Repo/refs?filter=heads/agent/T-1&api-version=7.1"
+    assert calls[1]["json"]["refUpdates"] == [{"name": "refs/heads/agent/T-1", "oldObjectId": "c1"}]
+    assert (out.pr_id, out.pr_url, out.diff_lines) == ("42", "u", 1)
 
 
 async def test_revise_with_no_changes_keeps_the_pr_and_touches_nothing():

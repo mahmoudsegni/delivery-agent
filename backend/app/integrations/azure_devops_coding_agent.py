@@ -22,6 +22,7 @@ import logging
 import httpx
 from pydantic import BaseModel
 
+from app.integrations.ado_git_client import AdoGitClient
 from app.integrations.coding_agent import (
     AgentRunResult,
     AgentSpec,
@@ -73,6 +74,8 @@ class AzureDevOpsCodingAgent(CodingAgent):
         self.pipeline_id = pipeline_id
         self.timeout = timeout
         self._transport = transport  # tests inject httpx.MockTransport
+        # Ref reads and the retry's active-PR lookup go through the shared git client.
+        self.ado = AdoGitClient(org_url, project, pat, timeout=timeout, transport=transport)
         token = base64.b64encode(f":{pat}".encode()).decode()
         self._auth_header = f"Basic {token}"
 
@@ -144,21 +147,20 @@ class AzureDevOpsCodingAgent(CodingAgent):
                 added += 1
         return "\n".join(parts), added
 
-    async def _base_object_id(self, client: httpx.AsyncClient, repo_id: str | None = None) -> str:
-        url = self._git(f"refs?filter=heads/{self.default_branch}&api-version={API_VERSION}", repo_id)
-        resp = await client.get(url)
-        self._raise_for_status(resp)
-        refs = resp.json().get("value", [])
-        if not refs:
-            raise CodingAgentError(f"Default branch '{self.default_branch}' not found.")
-        return refs[0]["objectId"]
-
     async def _push_branch(
         self, client: httpx.AsyncClient, branch: str, changeset: _Changeset, repo_id: str | None = None
     ) -> None:
-        base = await self._base_object_id(client, repo_id)
+        # A push names the ref's CURRENT commit as oldObjectId (Azure DevOps rejects a
+        # stale one), so a revise or a re-dispatch reads the branch itself; only the
+        # first push of a branch forks the default branch's commit.
+        repo = repo_id or self.repo_id
+        old = await self.ado.get_branch_head(repo, branch) or await self.ado.get_branch_head(
+            repo, self.default_branch
+        )
+        if old is None:
+            raise CodingAgentError(f"Default branch '{self.default_branch}' not found.")
         body = {
-            "refUpdates": [{"name": f"refs/heads/{branch}", "oldObjectId": base}],
+            "refUpdates": [{"name": f"refs/heads/{branch}", "oldObjectId": old}],
             "commits": [{
                 "comment": changeset.commit_message or "agent change",
                 "changes": [
@@ -185,7 +187,14 @@ class AzureDevOpsCodingAgent(CodingAgent):
             "description": "Opened by the delivery coding agent. Review before merge.",
         }
         resp = await client.post(self._git(f"pullrequests?api-version={API_VERSION}", repo_id), json=body)
-        self._raise_for_status(resp)
+        try:
+            self._raise_for_status(resp)
+        except CodingAgentError:
+            # A retry after a partial run: one active PR per source/target branch.
+            existing = await self.ado.find_active_pr(repo, branch)
+            if existing is None:
+                raise
+            return existing
         pr = resp.json()
         pr_id = str(pr["pullRequestId"])
         pr_url = f"{self.org_url}/{self.project}/_git/{repo}/pullrequest/{pr_id}"
