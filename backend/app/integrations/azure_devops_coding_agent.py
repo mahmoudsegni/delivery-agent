@@ -74,7 +74,8 @@ class AzureDevOpsCodingAgent(CodingAgent):
         self.pipeline_id = pipeline_id
         self.timeout = timeout
         self._transport = transport  # tests inject httpx.MockTransport
-        # Ref reads and the retry's active-PR lookup go through the shared git client.
+        # Ref reads, the PR create/complete and the retry's active-PR lookup go
+        # through the shared git client; only the Pushes API stays local.
         self.ado = AdoGitClient(org_url, project, pat, timeout=timeout, transport=transport)
         token = base64.b64encode(f":{pat}".encode()).decode()
         self._auth_header = f"Basic {token}"
@@ -177,28 +178,20 @@ class AzureDevOpsCodingAgent(CodingAgent):
         self._raise_for_status(resp)
 
     async def _open_pr(
-        self, client: httpx.AsyncClient, branch: str, spec: AgentSpec, repo_id: str | None = None
+        self, branch: str, spec: AgentSpec, repo_id: str | None = None
     ) -> tuple[str, str]:
         repo = repo_id or self.repo_id
-        body = {
-            "sourceRefName": f"refs/heads/{branch}",
-            "targetRefName": f"refs/heads/{self.default_branch}",
-            "title": spec.summary[:200],
-            "description": "Opened by the delivery coding agent. Review before merge.",
-        }
-        resp = await client.post(self._git(f"pullrequests?api-version={API_VERSION}", repo_id), json=body)
         try:
-            self._raise_for_status(resp)
+            return await self.ado.create_pr(
+                repo, branch, self.default_branch,
+                spec.summary[:200], "Opened by the delivery coding agent. Review before merge.",
+            )
         except CodingAgentError:
             # A retry after a partial run: one active PR per source/target branch.
             existing = await self.ado.find_active_pr(repo, branch)
             if existing is None:
                 raise
             return existing
-        pr = resp.json()
-        pr_id = str(pr["pullRequestId"])
-        pr_url = f"{self.org_url}/{self.project}/_git/{repo}/pullrequest/{pr_id}"
-        return pr_id, pr_url
 
     async def run(self, spec: AgentSpec, branch: str, repo: str | None = None) -> AgentRunResult:
         repo_id = repo or self.repo_id
@@ -208,7 +201,7 @@ class AzureDevOpsCodingAgent(CodingAgent):
         diff, added = self._render_diff(changeset)
         async with self._client() as client:
             await self._push_branch(client, branch, changeset, repo_id)
-            pr_id, pr_url = await self._open_pr(client, branch, spec, repo_id)
+            pr_id, pr_url = await self._open_pr(branch, spec, repo_id)
         return AgentRunResult(
             branch_name=branch, diff=diff, diff_lines=added,
             pr_id=pr_id, pr_url=pr_url, cost=0.5, summary=changeset.commit_message,
@@ -236,18 +229,9 @@ class AzureDevOpsCodingAgent(CodingAgent):
         if not self.pipeline_id:
             # No pipeline configured → nothing to gate on; treat as success.
             return CIStatus(state="success")
-        url = (
-            f"{self.org_url}/{self.project}/_apis/build/builds"
-            f"?definitions={self.pipeline_id}&branchName=refs/heads/{branch}"
-            f"&$top=1&api-version={API_VERSION}"
-        )
-        async with self._client() as client:
-            resp = await client.get(url)
-            self._raise_for_status(resp)
-            builds = resp.json().get("value", [])
-        if not builds:
+        build = await self.ado.get_latest_build(self.pipeline_id, branch)
+        if build is None:
             return CIStatus(state="not_found")
-        build = builds[0]
         status, result = build.get("status"), build.get("result")
         if status != "completed":
             return CIStatus(state="running", build_id=str(build.get("id")), url=build.get("_links", {}).get("web", {}).get("href"))
@@ -255,21 +239,7 @@ class AzureDevOpsCodingAgent(CodingAgent):
         return CIStatus(state=state, build_id=str(build.get("id")), url=build.get("_links", {}).get("web", {}).get("href"))
 
     async def merge(self, pr_id: str, repo: str | None = None) -> MergeResult:
-        repo_id = repo or self.repo_id
-        async with self._client() as client:
-            # Fetch the PR for its last source commit (required to complete).
-            get = await client.get(self._git(f"pullrequests/{pr_id}?api-version={API_VERSION}", repo_id))
-            self._raise_for_status(get)
-            pr = get.json()
-            last_commit = pr.get("lastMergeSourceCommit")
-            body = {
-                "status": "completed",
-                "lastMergeSourceCommit": last_commit,
-                "completionOptions": {"mergeStrategy": "squash", "deleteSourceBranch": True},
-            }
-            patch = await client.patch(self._git(f"pullrequests/{pr_id}?api-version={API_VERSION}", repo_id), json=body)
-            self._raise_for_status(patch)
-            merged = patch.json()
+        merged = await self.ado.complete_pr(repo or self.repo_id, pr_id)
         return MergeResult(
             merged=merged.get("status") == "completed",
             commit_id=(merged.get("lastMergeCommit") or {}).get("commitId"),

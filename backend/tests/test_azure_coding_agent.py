@@ -211,10 +211,7 @@ async def test_push_branch_to_an_existing_branch_reads_its_own_ref_and_skips_the
 
 async def test_open_pr_posts_refs_and_a_clamped_title_and_returns_id_and_web_url():
     a, calls = mount(reply=[(201, {"pullRequestId": 42})])
-    async with a._client() as client:
-        pr_id, pr_url = await a._open_pr(
-            client, "agent/T-1", AgentSpec(task_id="T-1", summary="T" * 250)
-        )
+    pr_id, pr_url = await a._open_pr("agent/T-1", AgentSpec(task_id="T-1", summary="T" * 250))
     assert (pr_id, pr_url) == ("42", f"{ORG}/acme/_git/Repo/pullrequest/42")
     assert len(calls) == 1  # no lookup when the create succeeded
     assert calls[0]["method"] == "POST"
@@ -226,10 +223,36 @@ async def test_open_pr_posts_refs_and_a_clamped_title_and_returns_id_and_web_url
         "description": "Opened by the delivery coding agent. Review before merge.",
     }
     a, calls = mount(reply=[(201, {"pullRequestId": 7})])
-    async with a._client() as client:
-        _, pr_url = await a._open_pr(client, "b", spec(), repo_id="Other")
+    _, pr_url = await a._open_pr("b", spec(), repo_id="Other")
     assert calls[0]["url"] == f"{REPOS}/Other/pullrequests?api-version=7.1"
     assert pr_url == f"{ORG}/acme/_git/Other/pullrequest/7"
+
+
+async def test_open_pr_web_url_quotes_the_repo_name_like_the_git_client_does():
+    a, calls = mount(reply=[(201, {"pullRequestId": 7})])
+    _, pr_url = await a._open_pr("b", spec(), repo_id="My Repo")
+    assert calls[0]["url"] == f"{REPOS}/My%20Repo/pullrequests?api-version=7.1"
+    assert pr_url == f"{ORG}/acme/_git/My%20Repo/pullrequest/7"
+
+
+async def test_open_pr_targets_the_configured_default_branch():
+    a, calls = mount(reply=[(201, {"pullRequestId": 7})], default_branch="develop")
+    await a._open_pr("b", spec())
+    assert calls[0]["json"]["targetRefName"] == "refs/heads/develop"
+
+
+async def test_open_pr_lets_a_transport_error_through_without_looking_up_an_active_pr():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        raise httpx.ConnectError("boom", request=request)
+
+    transport = httpx.MockTransport(handler)
+    a = AzureDevOpsCodingAgent(ORG, "acme", "Repo", "pat", transport=transport)
+    with pytest.raises(httpx.ConnectError, match="boom"):
+        await a._open_pr("b", spec())
+    assert calls == ["POST"]  # the lookup is for a rejected create, not a dropped connection
 
 
 async def test_open_pr_on_a_failed_create_reuses_the_active_pr_through_the_shared_transport():
@@ -239,8 +262,7 @@ async def test_open_pr_on_a_failed_create_reuses_the_active_pr_through_the_share
             (200, {"value": [{"pullRequestId": 42}]}),
         ]
     )
-    async with a._client() as client:
-        out = await a._open_pr(client, "agent/T-1", spec())
+    out = await a._open_pr("agent/T-1", spec())
     assert out == ("42", f"{ORG}/acme/_git/Repo/pullrequest/42")
     assert [c["method"] for c in calls] == ["POST", "GET"]
     assert calls[1]["url"] == (
@@ -253,9 +275,8 @@ async def test_open_pr_on_a_failed_create_reuses_the_active_pr_through_the_share
 
 async def test_open_pr_re_raises_the_create_error_when_no_active_pr_exists():
     a, calls = mount(reply=[(409, {"message": "nope"}), (200, {"value": []})])
-    async with a._client() as client:
-        with pytest.raises(CodingAgentError, match="409"):
-            await a._open_pr(client, "agent/T-1", spec())
+    with pytest.raises(CodingAgentError, match="409"):
+        await a._open_pr("agent/T-1", spec())
     assert [c["method"] for c in calls] == ["POST", "GET"]
 
 
